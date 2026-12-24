@@ -78,6 +78,7 @@ async def lifespan(app: FastAPI):
         "Database initialization failed: %s",
         type(e).__name__
         )
+    yield
 
 app = FastAPI(
     title="Smart Inventory Management System API",
