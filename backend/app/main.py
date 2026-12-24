@@ -1,3 +1,6 @@
+import logging
+from fastapi.responses import JSONResponse
+
 from fastapi import FastAPI
 
 from app.database.database import engine, Base
@@ -54,6 +57,7 @@ from contextlib import asynccontextmanager
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
+logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Ensure database tables and base roles are present on fresh deployments."""
@@ -69,10 +73,11 @@ async def lifespan(app: FastAPI):
                 db.commit()
         finally:
             db.close()
-    except Exception:
-        # Suppress exception on startup to avoid leaking credentials or crashing if DB temporarily down
-        pass
-    yield
+    except Exception as e:
+        logger.error(
+        "Database initialization failed: %s",
+        type(e).__name__
+        )
 
 app = FastAPI(
     title="Smart Inventory Management System API",
@@ -131,22 +136,40 @@ api_router.include_router(forecast_router)
 
 
 @app.get("/health", tags=["Health"])
+@app.get("/health", tags=["Health"])
 @api_router.get("/health", tags=["Health"])
 def health_check():
-    """Liveness & readiness probe verifying database connectivity."""
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
+
         return {
             "status": "healthy",
-            "database": "connected",
+            "database": "connected"
         }
-    except Exception:
-        return {
-            "status": "unhealthy",
-            "database": "disconnected",
-            "error": "Database connectivity check failed"
-        }
+
+    except Exception as e:
+        logger.error(
+            "Database connectivity failed: %s",
+            type(e).__name__
+        )
+
+        if hasattr(e, "orig"):
+            logger.error(
+                "Database driver error: %s, SQLSTATE: %s",
+                type(e.orig).__name__,
+                getattr(e.orig, "pgcode", None)
+            )
+
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "unhealthy",
+                "database": "disconnected",
+                "error": "Database connectivity check failed"
+            }
+        )
+
 
 
 app.include_router(api_router)
