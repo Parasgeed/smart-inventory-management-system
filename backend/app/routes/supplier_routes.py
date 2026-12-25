@@ -1,59 +1,66 @@
-# pyrefly: ignore [missing-import]
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
+
+from app.auth.dependencies import AuthContext, get_current_membership, get_current_org_id
+from app.auth.permissions import admin_required
 from app.database.database import get_db
 from app.models.supplier_model import Supplier
+from app.schemas.supplier_schema import (
+    SupplierCreate,
+    SupplierResponse,
+    SupplierUpdate,
+)
 
-from app.schemas.supplier_schema import SupplierCreate, SupplierUpdate, SupplierResponse
+router = APIRouter(prefix="/suppliers", tags=["Suppliers"])
 
-from app.auth.dependencies import get_current_user
-from app.auth.permissions import admin_required
-
-router = APIRouter(
-    prefix="/suppliers",tags=["Suppliers"])
 
 @router.post("/", response_model=SupplierResponse)
 def create_supplier(
     supplier: SupplierCreate,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)):
+    ctx: AuthContext = Depends(get_current_membership),
+):
+    admin_required(ctx)
 
-    admin_required(current_user)
-
-    existing_supplier = db.query(Supplier).filter(
-        Supplier.phone == supplier.phone
-    ).first()
+    existing_supplier = (
+        db.query(Supplier)
+        .filter(
+            Supplier.organization_id == ctx.organization_id,
+            Supplier.phone == supplier.phone,
+        )
+        .first()
+    )
 
     if existing_supplier:
-        raise HTTPException(
-            status_code=400,
-            detail="Supplier already exists"
-        )
+        raise HTTPException(status_code=400, detail="Supplier already exists")
 
     if supplier.email:
-        existing_email = db.query(Supplier).filter(
-            Supplier.email == supplier.email
-        ).first()
-
-        if existing_email:
-            raise HTTPException(
-                status_code=400,
-                detail="Email already exists"
+        existing_email = (
+            db.query(Supplier)
+            .filter(
+                Supplier.organization_id == ctx.organization_id,
+                Supplier.email == supplier.email,
             )
+            .first()
+        )
+        if existing_email:
+            raise HTTPException(status_code=400, detail="Email already exists")
 
     if supplier.gst_number:
-        existing_gst = db.query(Supplier).filter(
-            Supplier.gst_number == supplier.gst_number
-        ).first()
-
-        if existing_gst:
-            raise HTTPException(
-                status_code=400,
-                detail="GST number already exists"
+        existing_gst = (
+            db.query(Supplier)
+            .filter(
+                Supplier.organization_id == ctx.organization_id,
+                Supplier.gst_number == supplier.gst_number,
             )
+            .first()
+        )
+        if existing_gst:
+            raise HTTPException(status_code=400, detail="GST number already exists")
 
     new_supplier = Supplier(
-        **supplier.model_dump()
+        **supplier.model_dump(),
+        organization_id=ctx.organization_id,
     )
 
     db.add(new_supplier)
@@ -65,99 +72,102 @@ def create_supplier(
 
 @router.get("/", response_model=list[SupplierResponse])
 def get_suppliers(
-    skip: int = 0,
-    limit: int = 50,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
+    org_id: int = Depends(get_current_org_id),
 ):
-    return db.query(Supplier).offset(skip).limit(limit).all()
-
+    return (
+        db.query(Supplier)
+        .filter(Supplier.organization_id == org_id)
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
 
 
 @router.get("/{supplier_id}", response_model=SupplierResponse)
 def get_supplier(
     supplier_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
+    org_id: int = Depends(get_current_org_id),
 ):
-
-    supplier = db.query(Supplier).filter(
-        Supplier.id == supplier_id
-    ).first()
+    supplier = (
+        db.query(Supplier)
+        .filter(
+            Supplier.id == supplier_id,
+            Supplier.organization_id == org_id,
+        )
+        .first()
+    )
 
     if not supplier:
-        raise HTTPException(
-            status_code=404,
-            detail="Supplier not found"
-        )
+        raise HTTPException(status_code=404, detail="Supplier not found")
 
     return supplier
+
 
 @router.put("/{supplier_id}", response_model=SupplierResponse)
 def update_supplier(
     supplier_id: int,
     supplier_data: SupplierUpdate,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
+    ctx: AuthContext = Depends(get_current_membership),
 ):
+    admin_required(ctx)
 
-    admin_required(current_user)
-
-    supplier = db.query(Supplier).filter(
-        Supplier.id == supplier_id
-    ).first()
+    supplier = (
+        db.query(Supplier)
+        .filter(
+            Supplier.id == supplier_id,
+            Supplier.organization_id == ctx.organization_id,
+        )
+        .first()
+    )
 
     if not supplier:
-        raise HTTPException(
-            status_code=404,
-            detail="Supplier not found"
-        )
+        raise HTTPException(status_code=404, detail="Supplier not found")
 
-    # Email validation
     if supplier_data.email:
-
-        existing_email = db.query(Supplier).filter(
-            Supplier.email == supplier_data.email,
-            Supplier.id != supplier_id
-        ).first()
-
+        existing_email = (
+            db.query(Supplier)
+            .filter(
+                Supplier.organization_id == ctx.organization_id,
+                Supplier.email == supplier_data.email,
+                Supplier.id != supplier_id,
+            )
+            .first()
+        )
         if existing_email:
-            raise HTTPException(
-                status_code=400,
-                detail="Email already exists"
-            )
+            raise HTTPException(status_code=400, detail="Email already exists")
 
-    # GST validation
     if supplier_data.gst_number:
-
-        existing_gst = db.query(Supplier).filter(
-            Supplier.gst_number == supplier_data.gst_number,
-            Supplier.id != supplier_id
-        ).first()
-
+        existing_gst = (
+            db.query(Supplier)
+            .filter(
+                Supplier.organization_id == ctx.organization_id,
+                Supplier.gst_number == supplier_data.gst_number,
+                Supplier.id != supplier_id,
+            )
+            .first()
+        )
         if existing_gst:
-            raise HTTPException(
-                status_code=400,
-                detail="GST number already exists"
-            )
+            raise HTTPException(status_code=400, detail="GST number already exists")
 
-    # Phone validation
     if supplier_data.phone:
-
-        existing_phone = db.query(Supplier).filter(
-            Supplier.phone == supplier_data.phone,
-            Supplier.id != supplier_id
-        ).first()
-
-        if existing_phone:
-            raise HTTPException(
-                status_code=400,
-                detail="Phone number already exists"
+        existing_phone = (
+            db.query(Supplier)
+            .filter(
+                Supplier.organization_id == ctx.organization_id,
+                Supplier.phone == supplier_data.phone,
+                Supplier.id != supplier_id,
             )
+            .first()
+        )
+        if existing_phone:
+            raise HTTPException(status_code=400, detail="Phone number already exists")
 
-    update_data = supplier_data.model_dump(
-        exclude_unset=True
-    )
+    update_data = supplier_data.model_dump(exclude_unset=True)
 
     for key, value in update_data.items():
         setattr(supplier, key, value)
@@ -167,28 +177,28 @@ def update_supplier(
 
     return supplier
 
+
 @router.delete("/{supplier_id}")
 def delete_supplier(
     supplier_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
+    ctx: AuthContext = Depends(get_current_membership),
 ):
+    admin_required(ctx)
 
-    admin_required(current_user)
-
-    supplier = db.query(Supplier).filter(
-        Supplier.id == supplier_id
-    ).first()
+    supplier = (
+        db.query(Supplier)
+        .filter(
+            Supplier.id == supplier_id,
+            Supplier.organization_id == ctx.organization_id,
+        )
+        .first()
+    )
 
     if not supplier:
-        raise HTTPException(
-            status_code=404,
-            detail="Supplier not found"
-        )
+        raise HTTPException(status_code=404, detail="Supplier not found")
 
     db.delete(supplier)
     db.commit()
 
-    return {
-        "message": "Supplier deleted successfully"
-    }
+    return {"message": "Supplier deleted successfully"}

@@ -16,6 +16,8 @@ export default {
         "canvas-light": "#ffffff",
         "canvas-cream": "#fbfbf5",
         "surface-elevated-dark": "#1e2c31",
+        "shade-10": "#f4f4f5",
+        "shade-20": "#e4e4e7",
         "shade-30": "#d4d4d8",
         "shade-40": "#a1a1aa",
         "shade-50": "#71717a",
@@ -68,6 +70,15 @@ export default {
         "lg": "12px",
         "xl": "20px",
         "pill": "9999px",
+      },
+      keyframes: {
+        fadeIn: {
+          "0%": { opacity: "0", transform: "translateY(4px)" },
+          "100%": { opacity: "1", transform: "translateY(0)" },
+        },
+      },
+      animation: {
+        fadeIn: "fadeIn 0.2s ease-out forwards",
       },
     },
   },

@@ -51,6 +51,7 @@ class ContinuousHistoryResult(tuple):
 def get_continuous_sales_history(
     db: Session,
     product_id: int,
+    organization_id: int,
     max_days: int = 120,
 ) -> ContinuousHistoryResult:
     """
@@ -67,6 +68,7 @@ def get_continuous_sales_history(
         product_id=product_id,
         start_date=start_date,
         end_date=yesterday,
+        organization_id=organization_id,
         demand_type="gross",
     )
 
@@ -93,19 +95,29 @@ def get_continuous_sales_history(
 def generate_forecast(
     db: Session,
     product_id: int,
+    organization_id: int,
     horizon_days: int = 7,
     holiday_flag: int = 0,
     discount_pct: float = 0.0,
     model_preference: str = "BASELINE_SMA28",
 ) -> dict:
-    product = db.query(Product).filter(Product.id == product_id).first()
+    product = (
+        db.query(Product)
+        .filter(
+            Product.id == product_id,
+            Product.organization_id == organization_id,
+        )
+        .first()
+    )
     if not product:
         raise ValueError(f"Product with ID {product_id} not found")
 
     category_name = product.category.name if product.category else "Uncategorized"
     selling_price = float(product.selling_price) if product.selling_price is not None else 0.0
 
-    history_result = get_continuous_sales_history(db, product_id, max_days=120)
+    history_result = get_continuous_sales_history(
+        db, product_id, organization_id=organization_id, max_days=120
+    )
     history_series, history_cutoff, forecast_start = history_result
     stockout_days = getattr(history_result, "stockout_days", 0)
     history_days = len(history_series)

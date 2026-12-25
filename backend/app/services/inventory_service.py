@@ -1,18 +1,15 @@
-from sqlalchemy.orm import Session
 from datetime import datetime, timezone
 
-from app.models.product_model import Product
+from sqlalchemy.orm import Session
+
 from app.models.inventory_log_model import InventoryLog
+from app.models.product_model import Product
 from app.services.notification_service import create_notification_for_all_users
 
 
 class InsufficientStockError(Exception):
-    """
-    Raised when a stock decrease would take a product's quantity below zero.
-    Deliberately a plain Python exception, not an HTTPException — this service
-    has no dependency on FastAPI, so it can be reused by anything (routes,
-    background jobs, scripts, tests) without dragging in the web framework.
-    """
+    """Raised when a stock decrease would take a product's quantity below zero."""
+
     def __init__(self, product_id: int, available: int, requested: int):
         self.product_id = product_id
         self.available = available
@@ -36,36 +33,19 @@ def adjust_stock(
     change_type: str,
     reference_type: str,
     reference_id: int,
+    organization_id: int,
     performed_by: int | None = None,
 ) -> Product:
+    """Centralized, tenant-scoped entry point for every stock mutation.
+
+    Does NOT commit; the caller owns the transaction boundary.
     """
-    The single, centralized entry point for every stock mutation in the system.
-
-    quantity_changed is signed:
-        positive -> stock increase  (e.g. a purchase arriving)
-        negative -> stock decrease  (e.g. a sale going out)
-
-    change_type    : "PURCHASE" | "SALE" | "ADJUSTMENT" | "RETURN" (business reason)
-    reference_type : "purchase" | "sale" | "manual"                (source table)
-    reference_id   : the id of the row in that source table
-    performed_by   : user.id of whoever triggered this movement (nullable for
-                     legacy rows and non-request contexts like scripts/jobs)
-
-    Does NOT commit. The caller owns the transaction boundary, because a
-    single business operation (e.g. one purchase with several line items)
-    must apply all of its stock adjustments atomically — either all of them
-    land, or none do.
-    """
-
-    # Row-level lock: SELECT ... FOR UPDATE. If two requests try to adjust
-    # the same product's stock at the same moment (e.g. two concurrent sales
-    # of the last unit), the second request blocks here until the first
-    # transaction commits or rolls back. Without this lock, both requests
-    # could read the same starting quantity and both "succeed," resulting
-    # in stock going negative — a classic race condition in inventory systems.
     product = (
         db.query(Product)
-        .filter(Product.id == product_id)
+        .filter(
+            Product.id == product_id,
+            Product.organization_id == organization_id,
+        )
         .with_for_update()
         .first()
     )
@@ -85,26 +65,36 @@ def adjust_stock(
 
     product.quantity = new_quantity
 
-    # Notifications
+    # Tenant-scoped stock notifications
     if new_quantity == 0 and previous_quantity > 0:
         create_notification_for_all_users(
             db=db,
+            organization_id=organization_id,
             type="OUT_OF_STOCK",
             title="Product Out of Stock",
             message=f"Product '{product.name}' (SKU: {product.sku}) is completely out of stock.",
-            reference_id=product.id
+            reference_id=product.id,
         )
     reorder_lvl = getattr(product, "reorder_level", None)
-    if isinstance(reorder_lvl, (int, float)) and new_quantity <= reorder_lvl and previous_quantity > reorder_lvl:
+    if (
+        isinstance(reorder_lvl, (int, float))
+        and new_quantity <= reorder_lvl
+        and previous_quantity > reorder_lvl
+    ):
         create_notification_for_all_users(
             db=db,
+            organization_id=organization_id,
             type="LOW_STOCK",
             title="Low Stock Alert",
-            message=f"Product '{product.name}' (SKU: {product.sku}) has reached its reorder level. Current quantity: {new_quantity}.",
-            reference_id=product.id
+            message=(
+                f"Product '{product.name}' (SKU: {product.sku}) has reached its "
+                f"reorder level. Current quantity: {new_quantity}."
+            ),
+            reference_id=product.id,
         )
 
     log_entry = InventoryLog(
+        organization_id=organization_id,
         product_id=product_id,
         performed_by=performed_by,
         change_type=change_type,

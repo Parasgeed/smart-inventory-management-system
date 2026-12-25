@@ -2,27 +2,34 @@ from sqlalchemy import (
     Column,
     Integer,
     Numeric,
-    ForeignKey
+    ForeignKey,
 )
-from app.database.database import Base
 from sqlalchemy.orm import relationship
+
+from app.database.database import Base
 
 
 class SalesOrderItem(Base):
     __tablename__ = "sales_order_items"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer,
+        ForeignKey("organizations.id"),
+        nullable=False,
+        index=True,
+    )
 
     sales_order_id = Column(
         Integer,
         ForeignKey("sales_orders.id"),
-        nullable=False
+        nullable=False,
     )
 
     product_id = Column(
         Integer,
         ForeignKey("products.id"),
-        nullable=False
+        nullable=False,
     )
 
     quantity = Column(Integer, nullable=False)
@@ -32,10 +39,10 @@ class SalesOrderItem(Base):
 
     sales_order = relationship(
         "SalesOrder",
-        back_populates="sales_order_items"
+        back_populates="sales_order_items",
     )
 
     product = relationship(
         "Product",
-        back_populates="sales_order_items"
+        back_populates="sales_order_items",
     )

@@ -42,3 +42,7 @@ test_api*.py
 *.sqlite3
 catboost_info/
 Machine learning/models/random_forest_demand_model.pkl
+
+#inventorydata
+inventory_data.sql
+inventory_fixed.sql

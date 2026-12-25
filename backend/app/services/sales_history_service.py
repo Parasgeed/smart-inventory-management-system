@@ -78,6 +78,7 @@ class SalesHistoryService:
         product_id: int,
         start_date: date,
         end_date: date,
+        organization_id: int,
     ) -> dict[date, dict]:
         """
         Reconstructs daily stockout periods for a given product over [start_date, end_date].
@@ -94,14 +95,24 @@ class SalesHistoryService:
         if start_date > end_date:
             raise ValueError(f"start_date ({start_date}) cannot be after end_date ({end_date})")
 
-        product = db.query(Product).filter(Product.id == product_id).first()
+        product = (
+            db.query(Product)
+            .filter(
+                Product.id == product_id,
+                Product.organization_id == organization_id,
+            )
+            .first()
+        )
         if not product:
             raise ValueError(f"Product with ID {product_id} not found")
 
         # Query all inventory logs for this product ordered chronologically
         logs = (
             db.query(InventoryLog)
-            .filter(InventoryLog.product_id == product_id)
+            .filter(
+                InventoryLog.product_id == product_id,
+                InventoryLog.organization_id == organization_id,
+            )
             .order_by(InventoryLog.timestamp.asc(), InventoryLog.id.asc())
             .all()
         )
@@ -178,6 +189,7 @@ class SalesHistoryService:
         product_id: int,
         start_date: date,
         end_date: date,
+        organization_id: int,
         demand_type: Literal["gross", "net"] = "gross",
     ) -> pd.DataFrame:
         """
@@ -198,7 +210,14 @@ class SalesHistoryService:
         if start_date > end_date:
             raise ValueError(f"start_date ({start_date}) cannot be after end_date ({end_date})")
 
-        product = db.query(Product).filter(Product.id == product_id).first()
+        product = (
+            db.query(Product)
+            .filter(
+                Product.id == product_id,
+                Product.organization_id == organization_id,
+            )
+            .first()
+        )
         if not product:
             raise ValueError(f"Product with ID {product_id} not found")
 
@@ -212,6 +231,8 @@ class SalesHistoryService:
             .join(SalesOrderItem, SalesOrderItem.sales_order_id == SalesOrder.id)
             .filter(
                 SalesOrderItem.product_id == product_id,
+                SalesOrder.organization_id == organization_id,
+                SalesOrderItem.organization_id == organization_id,
                 SalesOrder.status.in_(FULFILLED_ORDER_STATUSES),
                 func.date(SalesOrder.sale_date) >= start_date,
                 func.date(SalesOrder.sale_date) <= end_date,
@@ -230,6 +251,9 @@ class SalesHistoryService:
             .join(SalesReturnItem, SalesReturnItem.sales_return_id == SalesReturn.id)
             .filter(
                 SalesReturnItem.product_id == product_id,
+                SalesOrder.organization_id == organization_id,
+                SalesReturn.organization_id == organization_id,
+                SalesReturnItem.organization_id == organization_id,
                 SalesOrder.status.in_(FULFILLED_ORDER_STATUSES),
                 func.date(SalesOrder.sale_date) >= start_date,
                 func.date(SalesOrder.sale_date) <= end_date,
@@ -274,6 +298,7 @@ class SalesHistoryService:
             product_id=product_id,
             start_date=start_date,
             end_date=end_date,
+            organization_id=organization_id,
         )
 
         # 4. Assemble continuous daily panel

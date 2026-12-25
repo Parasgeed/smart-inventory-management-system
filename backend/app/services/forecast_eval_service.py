@@ -157,6 +157,7 @@ def get_product_demand_classification(
     product_id: int,
     start_date: date,
     end_date: date,
+    organization_id: int,
 ) -> dict[str, Any]:
     """
     Categorizes every calendar date in [start_date, end_date] into mutually exclusive semantics:
@@ -173,6 +174,7 @@ def get_product_demand_classification(
         product_id=product_id,
         start_date=start_date,
         end_date=end_date,
+        organization_id=organization_id,
         demand_type="gross",
     )
 
@@ -252,6 +254,7 @@ def get_product_demand_classification(
 def assess_product_backtest_readiness(
     db: Session,
     product_id: int,
+    organization_id: int,
     thresholds: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """
@@ -270,7 +273,14 @@ def assess_product_backtest_readiness(
     min_units = cfg["min_units"]
     min_density = cfg["min_density"]
 
-    product = db.query(Product).filter(Product.id == product_id).first()
+    product = (
+        db.query(Product)
+        .filter(
+            Product.id == product_id,
+            Product.organization_id == organization_id,
+        )
+        .first()
+    )
     if not product:
         raise ValueError(f"Product with ID {product_id} not found")
 
@@ -287,6 +297,8 @@ def assess_product_backtest_readiness(
         .join(SalesOrderItem, SalesOrderItem.sales_order_id == SalesOrder.id)
         .filter(
             SalesOrderItem.product_id == product_id,
+            SalesOrder.organization_id == organization_id,
+            SalesOrderItem.organization_id == organization_id,
             SalesOrder.status.in_(FULFILLED_ORDER_STATUSES),
         )
         .first()
@@ -306,7 +318,10 @@ def assess_product_backtest_readiness(
             func.max(func.date(InventoryLog.timestamp)).label("latest_log_date"),
             func.count(InventoryLog.id).filter(InventoryLog.new_quantity == 0).label("zero_stock_events"),
         )
-        .filter(InventoryLog.product_id == product_id)
+        .filter(
+            InventoryLog.product_id == product_id,
+            InventoryLog.organization_id == organization_id,
+        )
         .first()
     )
 
@@ -328,7 +343,9 @@ def assess_product_backtest_readiness(
     demand_class: Optional[dict[str, Any]] = None
     if d_earliest and d_latest:
         try:
-            demand_class = get_product_demand_classification(db, product_id, d_earliest, d_latest)
+            demand_class = get_product_demand_classification(
+                db, product_id, d_earliest, d_latest, organization_id=organization_id
+            )
         except Exception:
             demand_class = None
 
@@ -382,6 +399,7 @@ def assess_product_backtest_readiness(
 def run_chronological_baseline_backtest(
     db: Session,
     product_id: int,
+    organization_id: int,
     holdout_days: int = 14,
     min_pre_holdout_history: int = 28,
     thresholds: Optional[dict[str, Any]] = None,
@@ -399,7 +417,9 @@ def run_chronological_baseline_backtest(
        without reporting spurious metrics.
     4. WAPE handles zero-demand holdouts gracefully without crashing.
     """
-    readiness = assess_product_backtest_readiness(db, product_id, thresholds)
+    readiness = assess_product_backtest_readiness(
+        db, product_id, organization_id=organization_id, thresholds=thresholds
+    )
 
     # Gating check: Do not execute backtesting if data coverage is inadequate
     if not readiness["is_eligible_for_backtest"]:
@@ -430,6 +450,7 @@ def run_chronological_baseline_backtest(
         product_id=product_id,
         start_date=d_earliest,
         end_date=d_latest,
+        organization_id=organization_id,
         demand_type="gross",
     )
 
@@ -578,17 +599,28 @@ def run_chronological_baseline_backtest(
     }
 
 
-def generate_catalog_readiness_audit(db: Session, thresholds: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+def generate_catalog_readiness_audit(
+    db: Session,
+    organization_id: int,
+    thresholds: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
     """
-    Performs a complete read-only readiness audit across all products in the database.
+    Performs a complete read-only readiness audit across all products in the organization.
     Distinguishes genuine sales observations from calendar-imputed zeros.
     """
-    products = db.query(Product).order_by(Product.id).all()
+    products = (
+        db.query(Product)
+        .filter(Product.organization_id == organization_id)
+        .order_by(Product.id)
+        .all()
+    )
     catalog_audit = []
     eligible_count = 0
 
     for p in products:
-        readiness = assess_product_backtest_readiness(db, p.id, thresholds)
+        readiness = assess_product_backtest_readiness(
+            db, p.id, organization_id=organization_id, thresholds=thresholds
+        )
         if readiness["is_eligible_for_backtest"]:
             eligible_count += 1
         catalog_audit.append(readiness)

@@ -1,20 +1,19 @@
 // frontend/src/tests/LoginPage.test.jsx
-import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import LoginPage from '../pages/LoginPage';
+import { AuthProvider } from '../context/AuthContext';
 import client from '../api/client';
 
-// Mock client
 vi.mock('../api/client', () => ({
   default: {
     get: vi.fn(),
     post: vi.fn(),
   },
+  performTokenRefresh: vi.fn(),
 }));
 
-// Mock useNavigate
 const mockNavigate = vi.fn();
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual('react-router-dom');
@@ -24,174 +23,205 @@ vi.mock('react-router-dom', async () => {
   };
 });
 
+function renderLogin(initialEntries = ['/login']) {
+  return render(
+    <MemoryRouter initialEntries={initialEntries}>
+      <AuthProvider>
+        <LoginPage />
+      </AuthProvider>
+    </MemoryRouter>
+  );
+}
+
 describe('LoginPage Component', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
   });
 
-  it('renders in Sign In mode by default', () => {
-    const { container } = render(
-      <MemoryRouter>
-        <LoginPage />
-      </MemoryRouter>
-    );
+  it('renders Sign In only with forgot password and workspace signup link', () => {
+    renderLogin();
 
-    expect(screen.getByRole('heading', { name: /smart inventory/i })).toBeInTheDocument();
-    expect(screen.getByText(/sign in to access your dashboard/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/email address/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /sign in to your workspace/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/work email/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^password/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /create account/i })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/confirm password/i)).not.toBeInTheDocument();
-    
-    const submitBtn = container.querySelector('#submit-auth-btn');
-    expect(submitBtn).toBeInTheDocument();
-    expect(submitBtn).toHaveTextContent('Sign In');
+    expect(screen.getByRole('link', { name: /forgot password/i })).toHaveAttribute('href', '/forgot-password');
+    expect(screen.getByRole('link', { name: /create a workspace/i })).toHaveAttribute('href', '/signup');
   });
 
-  it('toggles to Create Account mode when Create Account tab is clicked', () => {
-    const { container } = render(
-      <MemoryRouter>
-        <LoginPage />
-      </MemoryRouter>
-    );
+  it('shows inline validation errors with WCAG attributes when submitted empty', async () => {
+    renderLogin();
 
-    const registerTab = container.querySelector('#tab-register');
-    fireEvent.click(registerTab);
+    fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
 
-    expect(screen.getByText(/create a new account to get started/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/username/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/confirm password/i)).toBeInTheDocument();
-    
-    const submitBtn = container.querySelector('#submit-auth-btn');
-    expect(submitBtn).toHaveTextContent('Create Account');
-  });
+    const emailErr = await screen.findByText(/email address is required/i);
+    const pwdErr = screen.getByText(/password is required/i);
 
-  it('toggles between modes using the bottom link', () => {
-    const { container } = render(
-      <MemoryRouter>
-        <LoginPage />
-      </MemoryRouter>
-    );
+    expect(emailErr).toHaveAttribute('role', 'alert');
+    expect(pwdErr).toHaveAttribute('role', 'alert');
 
-    const toggleLink = container.querySelector('#toggle-auth-mode-link');
-    fireEvent.click(toggleLink);
+    const emailInput = screen.getByLabelText(/work email/i);
+    const pwdInput = screen.getByLabelText(/^password/i);
 
-    expect(screen.getByLabelText(/username/i)).toBeInTheDocument();
-
-    const switchBackLink = container.querySelector('#toggle-auth-mode-link');
-    fireEvent.click(switchBackLink);
-
-    expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument();
-  });
-
-  it('displays validation error if passwords do not match in registration mode', async () => {
-    const { container } = render(
-      <MemoryRouter>
-        <LoginPage />
-      </MemoryRouter>
-    );
-
-    fireEvent.click(container.querySelector('#tab-register'));
-
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'newuser123' } });
-    fireEvent.change(screen.getByLabelText(/email address/i), { target: { value: 'new@example.com' } });
-    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'password123' } });
-    fireEvent.change(screen.getByLabelText(/confirm password/i), { target: { value: 'differentpassword' } });
-
-    fireEvent.click(container.querySelector('#submit-auth-btn'));
-
-    expect(await screen.findByText(/passwords do not match/i)).toBeInTheDocument();
+    expect(emailInput).toHaveAttribute('aria-invalid', 'true');
+    expect(emailInput).toHaveAttribute('aria-describedby', emailErr.id);
+    expect(pwdInput).toHaveAttribute('aria-invalid', 'true');
+    expect(pwdInput).toHaveAttribute('aria-describedby', pwdErr.id);
     expect(client.post).not.toHaveBeenCalled();
   });
 
-  it('displays validation error if password is too short in registration mode', async () => {
-    const { container } = render(
-      <MemoryRouter>
-        <LoginPage />
-      </MemoryRouter>
-    );
+  it('toggles password visibility and updates aria-pressed', () => {
+    renderLogin();
 
-    fireEvent.click(container.querySelector('#tab-register'));
+    const pwdInput = screen.getByLabelText(/^password/i);
+    const toggleBtn = screen.getByRole('button', { name: /show password/i });
 
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'newuser123' } });
-    fireEvent.change(screen.getByLabelText(/email address/i), { target: { value: 'new@example.com' } });
-    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'short' } });
-    fireEvent.change(screen.getByLabelText(/confirm password/i), { target: { value: 'short' } });
+    expect(pwdInput).toHaveAttribute('type', 'password');
+    expect(toggleBtn).toHaveAttribute('aria-pressed', 'false');
 
-    fireEvent.click(container.querySelector('#submit-auth-btn'));
+    fireEvent.click(toggleBtn);
+    expect(pwdInput).toHaveAttribute('type', 'text');
+    expect(screen.getByRole('button', { name: /hide password/i })).toHaveAttribute('aria-pressed', 'true');
 
-    expect(await screen.findByText(/password must be at least 8 characters long/i)).toBeInTheDocument();
-    expect(client.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /hide password/i }));
+    expect(pwdInput).toHaveAttribute('type', 'password');
+    expect(screen.getByRole('button', { name: /show password/i })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('successfully registers, auto-logins, and navigates to dashboard', async () => {
-    client.post.mockImplementation((url) => {
-      if (url === '/auth/register') {
-        return Promise.resolve({ data: { message: 'User registered successfully', user_id: 10 } });
-      }
-      if (url === '/auth/login') {
-        return Promise.resolve({ data: { access_token: 'fake-jwt-token' } });
-      }
-      return Promise.reject(new Error('Unknown url'));
-    });
+  it('shows contextual banner when redirected due to expired session', () => {
+    renderLogin(['/login?reason=expired']);
 
-    client.get.mockImplementation((url) => {
-      if (url === '/auth/me') {
-        return Promise.resolve({ data: { id: 10, username: 'testuser', email: 'test@example.com', role_id: 2 } });
-      }
-      return Promise.reject(new Error('Unknown url'));
-    });
-
-    const { container } = render(
-      <MemoryRouter>
-        <LoginPage />
-      </MemoryRouter>
-    );
-
-    fireEvent.click(container.querySelector('#tab-register'));
-
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'validuser' } });
-    fireEvent.change(screen.getByLabelText(/email address/i), { target: { value: 'valid@example.com' } });
-    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'strongpassword123' } });
-    fireEvent.change(screen.getByLabelText(/confirm password/i), { target: { value: 'strongpassword123' } });
-
-    fireEvent.click(container.querySelector('#submit-auth-btn'));
-
-    await waitFor(() => {
-      expect(client.post).toHaveBeenCalledWith('/auth/register', {
-        username: 'validuser',
-        email: 'valid@example.com',
-        password: 'strongpassword123',
-      });
-      expect(localStorage.getItem('token')).toBe('fake-jwt-token');
-      expect(mockNavigate).toHaveBeenCalledWith('/');
-    });
+    expect(screen.getByRole('alert')).toHaveTextContent(/your session has expired/i);
   });
 
-  it('displays backend error message if registration fails', async () => {
-    client.post.mockRejectedValueOnce({
-      response: {
-        status: 400,
-        data: { detail: 'Email already registered' },
+  it('signs in via /auth/login/json and navigates to ?next= destination', async () => {
+    const futureExp = Math.floor(Date.now() / 1000) + 3600;
+    const payload = btoa(JSON.stringify({ exp: futureExp, sub: '1' }));
+    const fakeToken = `header.${payload}.sig`;
+
+    client.post.mockResolvedValueOnce({
+      data: {
+        access_token: fakeToken,
+        refresh_token: 'fake-refresh-token',
+        user: {
+          id: 1,
+          username: 'alex',
+          full_name: 'Alex Rivera',
+          email: 'alex@company.com',
+          role_name: 'owner',
+          organization_name: 'Acme',
+        },
       },
     });
 
-    const { container } = render(
-      <MemoryRouter>
-        <LoginPage />
-      </MemoryRouter>
-    );
+    renderLogin(['/login?next=%2Fproducts']);
 
-    fireEvent.click(container.querySelector('#tab-register'));
+    fireEvent.change(screen.getByLabelText(/work email/i), { target: { value: 'alex@company.com' } });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'StrongPass123' } });
+    fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
 
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'existinguser' } });
-    fireEvent.change(screen.getByLabelText(/email address/i), { target: { value: 'exists@example.com' } });
-    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'strongpassword123' } });
-    fireEvent.change(screen.getByLabelText(/confirm password/i), { target: { value: 'strongpassword123' } });
+    await waitFor(() => {
+      expect(client.post).toHaveBeenCalledWith('/auth/login/json', {
+        email: 'alex@company.com',
+        password: 'StrongPass123',
+      });
+      expect(localStorage.getItem('token')).toBe(fakeToken);
+      expect(mockNavigate).toHaveBeenCalledWith('/products', { replace: true });
+    });
+  });
 
-    fireEvent.click(container.querySelector('#submit-auth-btn'));
+  it('displays safe error message on 401 invalid credentials', async () => {
+    client.post.mockRejectedValueOnce({
+      response: { status: 401, data: { detail: 'Invalid credentials' } },
+    });
 
-    expect(await screen.findByText('Email already registered')).toBeInTheDocument();
+    renderLogin();
+
+    fireEvent.change(screen.getByLabelText(/work email/i), { target: { value: 'bad@company.com' } });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'WrongPass123' } });
+    fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/invalid email or password/i);
+  });
+
+  it('parses 422 validation error arrays into readable alert text', async () => {
+    client.post.mockRejectedValueOnce({
+      response: {
+        status: 422,
+        data: {
+          detail: [
+            { loc: ['body', 'email'], msg: 'value is not a valid email address' },
+            { loc: ['body', 'password'], msg: 'field required' },
+          ],
+        },
+      },
+    });
+
+    renderLogin();
+
+    fireEvent.change(screen.getByLabelText(/work email/i), { target: { value: 'user@company.com' } });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'SomePass123' } });
+    fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('value is not a valid email address field required');
+    expect(alert.textContent).not.toContain('{');
+  });
+
+  it('shows safe fallback on timeout and 500 errors without JSON.stringify output', async () => {
+    client.post.mockRejectedValueOnce({ code: 'ECONNABORTED' });
+
+    renderLogin();
+
+    fireEvent.change(screen.getByLabelText(/work email/i), { target: { value: 'user@company.com' } });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'SomePass123' } });
+    fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/timed out/i);
+
+    client.post.mockRejectedValueOnce({
+      response: { status: 500, data: { unexpected: { nested: 'boom' } } },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+    const serverAlert = await screen.findByText(/server error occurred/i);
+    expect(serverAlert).toBeInTheDocument();
+    expect(serverAlert.textContent).not.toContain('nested');
+    expect(serverAlert.textContent).not.toContain('{');
+  });
+
+  it('renders resend verification CTA on 403 unverified response and posts to resend endpoint', async () => {
+    client.post.mockRejectedValueOnce({
+      response: { status: 403, data: { detail: 'Please verify your email address before signing in.' } },
+    });
+
+    renderLogin();
+
+    fireEvent.change(screen.getByLabelText(/work email/i), { target: { value: 'unverified@company.com' } });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'StrongPass123' } });
+    fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+
+    const resendBtn = await screen.findByRole('button', { name: /resend verification email/i });
+    expect(resendBtn).toBeInTheDocument();
+
+    client.post.mockResolvedValueOnce({
+      data: {
+        message: 'Verification email sent.',
+        dev_verification_url: 'http://localhost:5173/verify-email?token=devtok123',
+      },
+    });
+
+    fireEvent.click(resendBtn);
+
+    await waitFor(() => {
+      expect(client.post).toHaveBeenCalledWith('/auth/resend-verification', {
+        email: 'unverified@company.com',
+      });
+    });
+    expect(await screen.findByText(/verification email sent/i)).toBeInTheDocument();
+    expect(screen.getByText(/devtok123/)).toBeInTheDocument();
   });
 });

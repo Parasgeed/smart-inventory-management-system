@@ -1,6 +1,8 @@
-from pydantic import BaseModel
-from typing import Optional
 from datetime import datetime
+from typing import Optional
+
+from pydantic import BaseModel, ConfigDict
+
 
 class NotificationBase(BaseModel):
     user_id: int
@@ -10,16 +12,18 @@ class NotificationBase(BaseModel):
     is_read: Optional[bool] = False
     reference_id: Optional[int] = None
 
+
 class NotificationCreate(NotificationBase):
     pass
+
 
 class NotificationUpdate(BaseModel):
     is_read: bool
 
+
 class NotificationOut(NotificationBase):
     id: int
+    organization_id: int
     created_at: datetime
 
-    class Config:
-        orm_mode = True
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

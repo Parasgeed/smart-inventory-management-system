@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from sqlalchemy import (
     Column,
     Integer,
@@ -5,10 +7,9 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Numeric,
-    Text
+    Text,
 )
 from sqlalchemy.orm import relationship
-from datetime import datetime, timezone
 
 from app.database.database import Base
 
@@ -17,6 +18,12 @@ class SalesReturn(Base):
     __tablename__ = "sales_returns"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer,
+        ForeignKey("organizations.id"),
+        nullable=False,
+        index=True,
+    )
     sales_order_id = Column(Integer, ForeignKey("sales_orders.id"), nullable=False)
     return_date = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     status = Column(String(50), default="PROCESSED")
@@ -32,6 +39,12 @@ class SalesReturnItem(Base):
     __tablename__ = "sales_return_items"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer,
+        ForeignKey("organizations.id"),
+        nullable=False,
+        index=True,
+    )
     sales_return_id = Column(Integer, ForeignKey("sales_returns.id"), nullable=False)
     product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
     quantity = Column(Integer, nullable=False)

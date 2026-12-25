@@ -16,6 +16,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database.database import Base
+from app.models.organization_model import Organization
 from app.models.role_model import Role
 from app.models.user_model import User
 from app.models.category_model import Category
@@ -45,10 +46,11 @@ def eval_engine():
     session = Session()
 
     session.add_all([
+        Organization(id=1, name="Test Org", slug="test-org", plan="free", status="active"),
         Role(id=1, name="admin"),
-        User(id=1, username="admin", email="admin@example.com", password_hash="pw", role_id=1),
-        Category(id=1, name="Electronics"),
-        Supplier(id=1, name="Supplier 1", email="s1@example.com", phone="123"),
+        User(id=1, username="admin", email="admin@example.com", password_hash="pw", role_id=1, organization_id=1),
+        Category(id=1, name="Electronics", organization_id=1),
+        Supplier(id=1, name="Supplier 1", email="s1@example.com", phone="123", organization_id=1),
     ])
     session.commit()
     session.close()
@@ -127,11 +129,11 @@ def test_stockout_censoring_masking():
 
 
 def test_readiness_assessment_zero_history(eval_db):
-    p = Product(id=1, name="NoHistory", sku="SKU-01", quantity=10, cost_price=Decimal("10"), selling_price=Decimal("20"), reorder_level=5, category_id=1, supplier_id=1)
+    p = Product(id=1, name="NoHistory", sku="SKU-01", quantity=10, cost_price=Decimal("10"), selling_price=Decimal("20"), reorder_level=5, category_id=1, supplier_id=1, organization_id=1)
     eval_db.add(p)
     eval_db.commit()
 
-    report = assess_product_backtest_readiness(eval_db, 1)
+    report = assess_product_backtest_readiness(eval_db, 1, organization_id=1)
 
     assert report["is_eligible_for_backtest"] is False
     assert report["readiness_status"] == "INSUFFICIENT_OBSERVATIONS"
@@ -144,23 +146,23 @@ def test_readiness_assessment_sparse_calendar_zeros(eval_db):
     Verify that an isolated sale 80 days ago does NOT pass readiness
     just because calendar reindexing creates an 80-day series.
     """
-    p = Product(id=2, name="SparseHistory", sku="SKU-02", quantity=20, cost_price=Decimal("10"), selling_price=Decimal("20"), reorder_level=5, category_id=1, supplier_id=1)
+    p = Product(id=2, name="SparseHistory", sku="SKU-02", quantity=20, cost_price=Decimal("10"), selling_price=Decimal("20"), reorder_level=5, category_id=1, supplier_id=1, organization_id=1)
     eval_db.add(p)
     eval_db.commit()
 
     d1 = date(2026, 7, 1)
     d2 = date(2026, 9, 20)  # 81 calendar days, but only 2 distinct sale days
 
-    so1 = SalesOrder(id=1, user_id=1, status="SHIPPED", sale_date=datetime(2026, 7, 1, 10, 0, tzinfo=timezone.utc), total_amount=Decimal("10"))
-    it1 = SalesOrderItem(id=1, sales_order_id=1, product_id=2, quantity=1, unit_price=Decimal("10"), subtotal=Decimal("10"))
+    so1 = SalesOrder(id=1, user_id=1, status="SHIPPED", sale_date=datetime(2026, 7, 1, 10, 0, tzinfo=timezone.utc), total_amount=Decimal("10"), organization_id=1)
+    it1 = SalesOrderItem(id=1, sales_order_id=1, product_id=2, quantity=1, unit_price=Decimal("10"), subtotal=Decimal("10"), organization_id=1)
 
-    so2 = SalesOrder(id=2, user_id=1, status="DELIVERED", sale_date=datetime(2026, 9, 20, 10, 0, tzinfo=timezone.utc), total_amount=Decimal("10"))
-    it2 = SalesOrderItem(id=2, sales_order_id=2, product_id=2, quantity=1, unit_price=Decimal("10"), subtotal=Decimal("10"))
+    so2 = SalesOrder(id=2, user_id=1, status="DELIVERED", sale_date=datetime(2026, 9, 20, 10, 0, tzinfo=timezone.utc), total_amount=Decimal("10"), organization_id=1)
+    it2 = SalesOrderItem(id=2, sales_order_id=2, product_id=2, quantity=1, unit_price=Decimal("10"), subtotal=Decimal("10"), organization_id=1)
 
     eval_db.add_all([so1, it1, so2, it2])
     eval_db.commit()
 
-    report = assess_product_backtest_readiness(eval_db, 2)
+    report = assess_product_backtest_readiness(eval_db, 2, organization_id=1)
 
     assert report["is_eligible_for_backtest"] is False
     assert report["genuine_observations"]["distinct_sale_dates"] == 2
@@ -172,12 +174,12 @@ def test_readiness_assessment_sparse_calendar_zeros(eval_db):
 
 
 def test_catalog_readiness_audit_overall(eval_db):
-    p1 = Product(id=10, name="P1", sku="SKU-10", quantity=5, cost_price=Decimal("5"), selling_price=Decimal("10"), reorder_level=2, category_id=1, supplier_id=1)
-    p2 = Product(id=20, name="P2", sku="SKU-20", quantity=5, cost_price=Decimal("5"), selling_price=Decimal("10"), reorder_level=2, category_id=1, supplier_id=1)
+    p1 = Product(id=10, name="P1", sku="SKU-10", quantity=5, cost_price=Decimal("5"), selling_price=Decimal("10"), reorder_level=2, category_id=1, supplier_id=1, organization_id=1)
+    p2 = Product(id=20, name="P2", sku="SKU-20", quantity=5, cost_price=Decimal("5"), selling_price=Decimal("10"), reorder_level=2, category_id=1, supplier_id=1, organization_id=1)
     eval_db.add_all([p1, p2])
     eval_db.commit()
 
-    audit = generate_catalog_readiness_audit(eval_db)
+    audit = generate_catalog_readiness_audit(eval_db, organization_id=1)
 
     assert audit["total_catalog_products"] == 2
     assert audit["eligible_for_backtesting_count"] == 0
@@ -193,28 +195,28 @@ def test_get_product_demand_classification(eval_db):
     - STOCKOUT_CENSORED
     - UNCERTAIN_AVAILABILITY
     """
-    p = Product(id=30, name="ClassifiedProd", sku="SKU-30", quantity=10, cost_price=Decimal("10"), selling_price=Decimal("20"), reorder_level=5, category_id=1, supplier_id=1)
+    p = Product(id=30, name="ClassifiedProd", sku="SKU-30", quantity=10, cost_price=Decimal("10"), selling_price=Decimal("20"), reorder_level=5, category_id=1, supplier_id=1, organization_id=1)
     eval_db.add(p)
     eval_db.commit()
 
     # Log on Oct 1: stock becomes 10 (availability established)
     t_log = datetime(2026, 10, 1, 9, 0, tzinfo=timezone.utc)
-    l1 = InventoryLog(id=301, product_id=30, change_type="PURCHASE", reference_type="purchase", reference_id=1, quantity_changed=10, previous_quantity=0, new_quantity=10, timestamp=t_log)
+    l1 = InventoryLog(id=301, product_id=30, change_type="PURCHASE", reference_type="purchase", reference_id=1, quantity_changed=10, previous_quantity=0, new_quantity=10, timestamp=t_log, organization_id=1)
 
     # Sale on Oct 2: 3 units sold (genuine transaction)
     t_sale = datetime(2026, 10, 2, 10, 0, tzinfo=timezone.utc)
-    so = SalesOrder(id=301, user_id=1, status="SHIPPED", sale_date=t_sale, total_amount=Decimal("60"))
-    it = SalesOrderItem(id=301, sales_order_id=301, product_id=30, quantity=3, unit_price=Decimal("20"), subtotal=Decimal("60"))
+    so = SalesOrder(id=301, user_id=1, status="SHIPPED", sale_date=t_sale, total_amount=Decimal("60"), organization_id=1)
+    it = SalesOrderItem(id=301, sales_order_id=301, product_id=30, quantity=3, unit_price=Decimal("20"), subtotal=Decimal("60"), organization_id=1)
 
     # Stockout on Oct 4: stock dropped to 0
     t_so = datetime(2026, 10, 4, 15, 0, tzinfo=timezone.utc)
-    l2 = InventoryLog(id=302, product_id=30, change_type="SALE", reference_type="SALES_ORDER", reference_id=301, quantity_changed=-7, previous_quantity=7, new_quantity=0, timestamp=t_so)
+    l2 = InventoryLog(id=302, product_id=30, change_type="SALE", reference_type="SALES_ORDER", reference_id=301, quantity_changed=-7, previous_quantity=7, new_quantity=0, timestamp=t_so, organization_id=1)
 
     eval_db.add_all([l1, so, it, l2])
     eval_db.commit()
 
     # Check span: Sep 30 (pre-log = uncertain), Oct 1 (available, 0 sales), Oct 2 (genuine transaction), Oct 3 (confirmed zero), Oct 4, 5 (stockout)
-    cls_res = get_product_demand_classification(eval_db, 30, date(2026, 9, 30), date(2026, 10, 5))
+    cls_res = get_product_demand_classification(eval_db, 30, date(2026, 9, 30), date(2026, 10, 5), organization_id=1)
 
     assert cls_res["total_calendar_days"] == 6
     assert cls_res["uncertain_availability_days"] == 1  # Sep 30
@@ -226,11 +228,11 @@ def test_get_product_demand_classification(eval_db):
 
 def test_chronological_baseline_backtest_ineligible(eval_db):
     """An ineligible product returns INSUFFICIENT_OBSERVATIONS without fake benchmark scores."""
-    p = Product(id=40, name="IneligibleProd", sku="SKU-40", quantity=5, cost_price=Decimal("5"), selling_price=Decimal("10"), reorder_level=2, category_id=1, supplier_id=1)
+    p = Product(id=40, name="IneligibleProd", sku="SKU-40", quantity=5, cost_price=Decimal("5"), selling_price=Decimal("10"), reorder_level=2, category_id=1, supplier_id=1, organization_id=1)
     eval_db.add(p)
     eval_db.commit()
 
-    res = run_chronological_baseline_backtest(eval_db, 40, holdout_days=14)
+    res = run_chronological_baseline_backtest(eval_db, 40, organization_id=1, holdout_days=14)
 
     assert res["status"] == "INSUFFICIENT_OBSERVATIONS"
     assert res["eligible"] is False
@@ -247,14 +249,14 @@ def test_chronological_baseline_backtest_eligible_series(eval_db):
     - Compares Naive-1, Seasonal Naive-7, SMA-28 on identical holdout dates
     - Stockout days masked out of demand error calculations
     """
-    p = Product(id=50, name="EligibleProd", sku="SKU-50", quantity=100, cost_price=Decimal("10"), selling_price=Decimal("20"), reorder_level=5, category_id=1, supplier_id=1)
+    p = Product(id=50, name="EligibleProd", sku="SKU-50", quantity=100, cost_price=Decimal("10"), selling_price=Decimal("20"), reorder_level=5, category_id=1, supplier_id=1, organization_id=1)
     eval_db.add(p)
     eval_db.commit()
 
     start_d = date(2026, 8, 1)
 
     # Initial inventory log establishing availability
-    l_init = InventoryLog(id=501, product_id=50, change_type="PURCHASE", reference_type="purchase", reference_id=1, quantity_changed=100, previous_quantity=0, new_quantity=100, timestamp=datetime(2026, 8, 1, 8, 0, tzinfo=timezone.utc))
+    l_init = InventoryLog(id=501, product_id=50, change_type="PURCHASE", reference_type="purchase", reference_id=1, quantity_changed=100, previous_quantity=0, new_quantity=100, timestamp=datetime(2026, 8, 1, 8, 0, tzinfo=timezone.utc), organization_id=1)
     eval_db.add(l_init)
 
     # Create 60 days of sales history (20 days with sales, cumulative > 20 units)
@@ -262,17 +264,17 @@ def test_chronological_baseline_backtest_eligible_series(eval_db):
         cur_d = start_d + timedelta(days=i)
         if i % 3 == 0 or i == 59:  # ensure day 59 is the latest sale date
             qty = 2 + (i % 5)
-            so = SalesOrder(id=1000 + i, user_id=1, status="SHIPPED", sale_date=datetime(cur_d.year, cur_d.month, cur_d.day, 10, 0, tzinfo=timezone.utc), total_amount=Decimal(qty * 20))
-            it = SalesOrderItem(id=1000 + i, sales_order_id=1000 + i, product_id=50, quantity=qty, unit_price=Decimal("20"), subtotal=Decimal(qty * 20))
+            so = SalesOrder(id=1000 + i, user_id=1, status="SHIPPED", sale_date=datetime(cur_d.year, cur_d.month, cur_d.day, 10, 0, tzinfo=timezone.utc), total_amount=Decimal(qty * 20), organization_id=1)
+            it = SalesOrderItem(id=1000 + i, sales_order_id=1000 + i, product_id=50, quantity=qty, unit_price=Decimal("20"), subtotal=Decimal(qty * 20), organization_id=1)
             eval_db.add_all([so, it])
 
     # Add a stockout on the last day of holdout (day 59)
     so_d = start_d + timedelta(days=59)
-    l_so = InventoryLog(id=502, product_id=50, change_type="SALE", reference_type="SALES_ORDER", reference_id=1059, quantity_changed=-50, previous_quantity=50, new_quantity=0, timestamp=datetime(so_d.year, so_d.month, so_d.day, 15, 0, tzinfo=timezone.utc))
+    l_so = InventoryLog(id=502, product_id=50, change_type="SALE", reference_type="SALES_ORDER", reference_id=1059, quantity_changed=-50, previous_quantity=50, new_quantity=0, timestamp=datetime(so_d.year, so_d.month, so_d.day, 15, 0, tzinfo=timezone.utc), organization_id=1)
     eval_db.add(l_so)
     eval_db.commit()
 
-    res = run_chronological_baseline_backtest(eval_db, 50, holdout_days=14, min_pre_holdout_history=28)
+    res = run_chronological_baseline_backtest(eval_db, 50, organization_id=1, holdout_days=14, min_pre_holdout_history=28)
 
     assert res["status"] == "ELIGIBLE_EVALUATED"
     assert res["eligible"] is True
@@ -303,13 +305,13 @@ def test_api_readiness_and_backtest_endpoints(eval_engine, eval_db):
     """Verify FastAPI routes for readiness and backtesting under /api/v1/forecast."""
     from fastapi.testclient import TestClient
     from app.main import app
-    from app.auth.dependencies import get_current_user
+    from app.auth.dependencies import get_current_org_id
     from app.database.database import get_db
 
     # Ensure a product with id=1 exists in eval_db
     p1 = eval_db.query(Product).filter(Product.id == 1).first()
     if not p1:
-        p1 = Product(id=1, name="APIProd1", sku="SKU-API-1", quantity=10, cost_price=Decimal("10"), selling_price=Decimal("20"), reorder_level=5, category_id=1, supplier_id=1)
+        p1 = Product(id=1, name="APIProd1", sku="SKU-API-1", quantity=10, cost_price=Decimal("10"), selling_price=Decimal("20"), reorder_level=5, category_id=1, supplier_id=1, organization_id=1)
         eval_db.add(p1)
         eval_db.commit()
 
@@ -321,17 +323,10 @@ def test_api_readiness_and_backtest_endpoints(eval_engine, eval_db):
         finally:
             db.close()
 
-    class MockAdminUser:
-        id = 1
-        username = "testadmin"
-        class Role:
-            name = "admin"
-        role = Role()
-
-    prev_user_override = app.dependency_overrides.get(get_current_user)
+    prev_org_override = app.dependency_overrides.get(get_current_org_id)
     prev_db_override = app.dependency_overrides.get(get_db)
 
-    app.dependency_overrides[get_current_user] = lambda: MockAdminUser()
+    app.dependency_overrides[get_current_org_id] = lambda: 1
     app.dependency_overrides[get_db] = override_get_db
     client = TestClient(app)
 
@@ -363,10 +358,10 @@ def test_api_readiness_and_backtest_endpoints(eval_engine, eval_db):
         assert bt_data["status"] == "INSUFFICIENT_OBSERVATIONS"
         assert bt_data["eligible"] is False
     finally:
-        if prev_user_override is not None:
-            app.dependency_overrides[get_current_user] = prev_user_override
+        if prev_org_override is not None:
+            app.dependency_overrides[get_current_org_id] = prev_org_override
         else:
-            app.dependency_overrides.pop(get_current_user, None)
+            app.dependency_overrides.pop(get_current_org_id, None)
 
         if prev_db_override is not None:
             app.dependency_overrides[get_db] = prev_db_override
@@ -380,18 +375,18 @@ def test_product_12_readiness_audit_consistency(eval_db):
     1 fulfilled order of 10 units on a single date (2026-08-02).
     Confirm distinct_sale_dates == 1, calendar_span == 1, observation_density == 100%.
     """
-    p12 = Product(id=12, name="Test Product", sku="TEST-001", quantity=50, cost_price=Decimal("10"), selling_price=Decimal("20"), reorder_level=5, category_id=1, supplier_id=1)
+    p12 = Product(id=12, name="Test Product", sku="TEST-001", quantity=50, cost_price=Decimal("10"), selling_price=Decimal("20"), reorder_level=5, category_id=1, supplier_id=1, organization_id=1)
     eval_db.add(p12)
 
     # 1 sales order of 10 units
-    so8 = SalesOrder(id=8, user_id=1, status="SHIPPED", sale_date=datetime(2026, 8, 2, 18, 4, tzinfo=timezone.utc), total_amount=Decimal("200"))
-    it8 = SalesOrderItem(id=8, sales_order_id=8, product_id=12, quantity=10, unit_price=Decimal("20"), subtotal=Decimal("200"))
-    log12 = InventoryLog(id=120, product_id=12, change_type="PURCHASE", reference_type="purchase", reference_id=1, quantity_changed=60, previous_quantity=0, new_quantity=60, timestamp=datetime(2026, 8, 1, 10, 0, tzinfo=timezone.utc))
+    so8 = SalesOrder(id=8, user_id=1, status="SHIPPED", sale_date=datetime(2026, 8, 2, 18, 4, tzinfo=timezone.utc), total_amount=Decimal("200"), organization_id=1)
+    it8 = SalesOrderItem(id=8, sales_order_id=8, product_id=12, quantity=10, unit_price=Decimal("20"), subtotal=Decimal("200"), organization_id=1)
+    log12 = InventoryLog(id=120, product_id=12, change_type="PURCHASE", reference_type="purchase", reference_id=1, quantity_changed=60, previous_quantity=0, new_quantity=60, timestamp=datetime(2026, 8, 1, 10, 0, tzinfo=timezone.utc), organization_id=1)
 
     eval_db.add_all([so8, it8, log12])
     eval_db.commit()
 
-    readiness = assess_product_backtest_readiness(eval_db, 12)
+    readiness = assess_product_backtest_readiness(eval_db, 12, organization_id=1)
 
     obs = readiness["genuine_observations"]
     cal = readiness["calendar_metrics"]
@@ -416,34 +411,34 @@ def test_demand_classification_six_semantic_scenarios(eval_db):
     5. Dates with uncertain inventory availability.
     6. Products with no fulfilled transaction history.
     """
-    p60 = Product(id=60, name="AuditProduct60", sku="SKU-60", quantity=100, cost_price=Decimal("5"), selling_price=Decimal("10"), reorder_level=2, category_id=1, supplier_id=1)
+    p60 = Product(id=60, name="AuditProduct60", sku="SKU-60", quantity=100, cost_price=Decimal("5"), selling_price=Decimal("10"), reorder_level=2, category_id=1, supplier_id=1, organization_id=1)
     eval_db.add(p60)
 
     # Initial purchase log on Oct 2 establishing stock = 100
-    l_init = InventoryLog(id=601, product_id=60, change_type="PURCHASE", reference_type="purchase", reference_id=1, quantity_changed=100, previous_quantity=0, new_quantity=100, timestamp=datetime(2026, 10, 2, 8, 0, tzinfo=timezone.utc))
+    l_init = InventoryLog(id=601, product_id=60, change_type="PURCHASE", reference_type="purchase", reference_id=1, quantity_changed=100, previous_quantity=0, new_quantity=100, timestamp=datetime(2026, 10, 2, 8, 0, tzinfo=timezone.utc), organization_id=1)
 
     # Case 1: Positive net sales on Oct 3 (gross 10, return 2, net 8)
-    so_oct3 = SalesOrder(id=601, user_id=1, status="DELIVERED", sale_date=datetime(2026, 10, 3, 10, 0, tzinfo=timezone.utc), total_amount=Decimal("100"))
-    it_oct3 = SalesOrderItem(id=601, sales_order_id=601, product_id=60, quantity=10, unit_price=Decimal("10"), subtotal=Decimal("100"))
-    sr_oct3 = SalesReturn(id=601, sales_order_id=601, created_by=1, return_date=datetime(2026, 10, 3, 14, 0, tzinfo=timezone.utc), total_refund_amount=Decimal("20"))
-    sri_oct3 = SalesReturnItem(id=601, sales_return_id=601, product_id=60, quantity=2, refund_amount=Decimal("20"))
+    so_oct3 = SalesOrder(id=601, user_id=1, status="DELIVERED", sale_date=datetime(2026, 10, 3, 10, 0, tzinfo=timezone.utc), total_amount=Decimal("100"), organization_id=1)
+    it_oct3 = SalesOrderItem(id=601, sales_order_id=601, product_id=60, quantity=10, unit_price=Decimal("10"), subtotal=Decimal("100"), organization_id=1)
+    sr_oct3 = SalesReturn(id=601, sales_order_id=601, created_by=1, return_date=datetime(2026, 10, 3, 14, 0, tzinfo=timezone.utc), total_refund_amount=Decimal("20"), organization_id=1)
+    sri_oct3 = SalesReturnItem(id=601, sales_return_id=601, product_id=60, quantity=2, refund_amount=Decimal("20"), organization_id=1)
 
     # Case 2: Gross sales fully offset by returns on Oct 4 (gross 5, return 5, net 0)
-    so_oct4 = SalesOrder(id=602, user_id=1, status="COMPLETED", sale_date=datetime(2026, 10, 4, 10, 0, tzinfo=timezone.utc), total_amount=Decimal("50"))
-    it_oct4 = SalesOrderItem(id=602, sales_order_id=602, product_id=60, quantity=5, unit_price=Decimal("10"), subtotal=Decimal("50"))
-    sr_oct4 = SalesReturn(id=602, sales_order_id=602, created_by=1, return_date=datetime(2026, 10, 4, 15, 0, tzinfo=timezone.utc), total_refund_amount=Decimal("50"))
-    sri_oct4 = SalesReturnItem(id=602, sales_return_id=602, product_id=60, quantity=5, refund_amount=Decimal("50"))
+    so_oct4 = SalesOrder(id=602, user_id=1, status="COMPLETED", sale_date=datetime(2026, 10, 4, 10, 0, tzinfo=timezone.utc), total_amount=Decimal("50"), organization_id=1)
+    it_oct4 = SalesOrderItem(id=602, sales_order_id=602, product_id=60, quantity=5, unit_price=Decimal("10"), subtotal=Decimal("50"), organization_id=1)
+    sr_oct4 = SalesReturn(id=602, sales_order_id=602, created_by=1, return_date=datetime(2026, 10, 4, 15, 0, tzinfo=timezone.utc), total_refund_amount=Decimal("50"), organization_id=1)
+    sri_oct4 = SalesReturnItem(id=602, sales_return_id=602, product_id=60, quantity=5, refund_amount=Decimal("50"), organization_id=1)
 
     # Case 3: Confirmed zero sales on Oct 5 (positive stock = 100, 0 sales)
 
     # Case 4: Stockout on Oct 6 (stock drops to 0)
-    l_so = InventoryLog(id=602, product_id=60, change_type="SALE", reference_type="SALES_ORDER", reference_id=602, quantity_changed=-100, previous_quantity=100, new_quantity=0, timestamp=datetime(2026, 10, 6, 17, 0, tzinfo=timezone.utc))
+    l_so = InventoryLog(id=602, product_id=60, change_type="SALE", reference_type="SALES_ORDER", reference_id=602, quantity_changed=-100, previous_quantity=100, new_quantity=0, timestamp=datetime(2026, 10, 6, 17, 0, tzinfo=timezone.utc), organization_id=1)
 
     eval_db.add_all([l_init, so_oct3, it_oct3, sr_oct3, sri_oct3, so_oct4, it_oct4, sr_oct4, sri_oct4, l_so])
     eval_db.commit()
 
     # Query span: Oct 1 (uncertain, pre-log) to Oct 7 (stockout carries forward)
-    res = get_product_demand_classification(eval_db, 60, date(2026, 10, 1), date(2026, 10, 7))
+    res = get_product_demand_classification(eval_db, 60, date(2026, 10, 1), date(2026, 10, 7), organization_id=1)
 
     assert res["total_calendar_days"] == 7
     assert res["uncertain_availability_days"] == 1  # Oct 1 (pre-log)
@@ -454,11 +449,11 @@ def test_demand_classification_six_semantic_scenarios(eval_db):
     assert res["stockout_censored_days"] == 2        # Oct 6, Oct 7 (stock = 0)
 
     # Case 6: Product with no fulfilled transaction history
-    p70 = Product(id=70, name="ZeroHistory", sku="SKU-70", quantity=0, cost_price=Decimal("1"), selling_price=Decimal("2"), reorder_level=1, category_id=1, supplier_id=1)
+    p70 = Product(id=70, name="ZeroHistory", sku="SKU-70", quantity=0, cost_price=Decimal("1"), selling_price=Decimal("2"), reorder_level=1, category_id=1, supplier_id=1, organization_id=1)
     eval_db.add(p70)
     eval_db.commit()
 
-    res_zero = get_product_demand_classification(eval_db, 70, date(2026, 10, 1), date(2026, 10, 5))
+    res_zero = get_product_demand_classification(eval_db, 70, date(2026, 10, 1), date(2026, 10, 5), organization_id=1)
     assert res_zero["genuine_transaction_days"] == 0
     assert res_zero["total_gross_demand"] == 0.0
     assert res_zero["uncertain_availability_days"] == 5  # No logs exist -> all uncertain
@@ -524,11 +519,11 @@ def test_chronological_backtest_all_masked_diagnostics(eval_db):
     Task 3: If all holdout days are masked (due to stockout or uncertain availability),
     must return diagnostic status NO_EVALUATION_OBSERVATIONS rather than fabricated metrics.
     """
-    p80 = Product(id=80, name="AllStockoutHoldout", sku="SKU-80", quantity=100, cost_price=Decimal("10"), selling_price=Decimal("20"), reorder_level=5, category_id=1, supplier_id=1)
+    p80 = Product(id=80, name="AllStockoutHoldout", sku="SKU-80", quantity=100, cost_price=Decimal("10"), selling_price=Decimal("20"), reorder_level=5, category_id=1, supplier_id=1, organization_id=1)
     eval_db.add(p80)
 
     # Initial log on Aug 1
-    l_init = InventoryLog(id=801, product_id=80, change_type="PURCHASE", reference_type="purchase", reference_id=1, quantity_changed=100, previous_quantity=0, new_quantity=100, timestamp=datetime(2026, 8, 1, 8, 0, tzinfo=timezone.utc))
+    l_init = InventoryLog(id=801, product_id=80, change_type="PURCHASE", reference_type="purchase", reference_id=1, quantity_changed=100, previous_quantity=0, new_quantity=100, timestamp=datetime(2026, 8, 1, 8, 0, tzinfo=timezone.utc), organization_id=1)
     eval_db.add(l_init)
 
     start_d = date(2026, 8, 1)
@@ -537,17 +532,17 @@ def test_chronological_backtest_all_masked_diagnostics(eval_db):
     for i in range(60):
         cur_d = start_d + timedelta(days=i)
         if i % 3 == 0 or i == 59:
-            so = SalesOrder(id=2000 + i, user_id=1, status="SHIPPED", sale_date=datetime(cur_d.year, cur_d.month, cur_d.day, 10, 0, tzinfo=timezone.utc), total_amount=Decimal("40"))
-            it = SalesOrderItem(id=2000 + i, sales_order_id=2000 + i, product_id=80, quantity=2, unit_price=Decimal("20"), subtotal=Decimal("40"))
+            so = SalesOrder(id=2000 + i, user_id=1, status="SHIPPED", sale_date=datetime(cur_d.year, cur_d.month, cur_d.day, 10, 0, tzinfo=timezone.utc), total_amount=Decimal("40"), organization_id=1)
+            it = SalesOrderItem(id=2000 + i, sales_order_id=2000 + i, product_id=80, quantity=2, unit_price=Decimal("20"), subtotal=Decimal("40"), organization_id=1)
             eval_db.add_all([so, it])
 
     # Stockout occurring on day 46 (at cutoff of 14-day holdout) making the entire holdout stocked out
     so_date = start_d + timedelta(days=46)
-    l_so = InventoryLog(id=802, product_id=80, change_type="SALE", reference_type="SALES_ORDER", reference_id=2046, quantity_changed=-100, previous_quantity=100, new_quantity=0, timestamp=datetime(so_date.year, so_date.month, so_date.day, 8, 0, tzinfo=timezone.utc))
+    l_so = InventoryLog(id=802, product_id=80, change_type="SALE", reference_type="SALES_ORDER", reference_id=2046, quantity_changed=-100, previous_quantity=100, new_quantity=0, timestamp=datetime(so_date.year, so_date.month, so_date.day, 8, 0, tzinfo=timezone.utc), organization_id=1)
     eval_db.add(l_so)
     eval_db.commit()
 
-    res = run_chronological_baseline_backtest(eval_db, 80, holdout_days=14, min_pre_holdout_history=28)
+    res = run_chronological_baseline_backtest(eval_db, 80, organization_id=1, holdout_days=14, min_pre_holdout_history=28)
 
     assert res["status"] == "NO_EVALUATION_OBSERVATIONS"
     assert res["best_baseline_model"] == "NONE"
@@ -561,7 +556,7 @@ def test_api_validation_and_unauthorized(eval_engine, eval_db):
     """
     from fastapi.testclient import TestClient
     from app.main import app
-    from app.auth.dependencies import get_current_user
+    from app.auth.dependencies import get_current_org_id
     from app.database.database import get_db
 
     TestingSessionLocal = sessionmaker(bind=eval_engine)
@@ -572,17 +567,10 @@ def test_api_validation_and_unauthorized(eval_engine, eval_db):
         finally:
             db.close()
 
-    class MockUser:
-        id = 1
-        username = "regular_user"
-        class Role:
-            name = "staff"
-        role = Role()
-
-    prev_user_override = app.dependency_overrides.get(get_current_user)
+    prev_org_override = app.dependency_overrides.get(get_current_org_id)
     prev_db_override = app.dependency_overrides.get(get_db)
 
-    app.dependency_overrides[get_current_user] = lambda: MockUser()
+    app.dependency_overrides[get_current_org_id] = lambda: 1
     app.dependency_overrides[get_db] = override_get_db
     client = TestClient(app)
 
@@ -606,15 +594,15 @@ def test_api_validation_and_unauthorized(eval_engine, eval_db):
         res_bt_neg = client.post("/api/v1/forecast/backtest", json={"product_id": -5, "holdout_days": 14})
         assert res_bt_neg.status_code == 422
 
-        # Test unauthorized: clear user override and ensure 401
-        app.dependency_overrides.pop(get_current_user, None)
+        # Test unauthorized: clear org override and ensure 401
+        app.dependency_overrides.pop(get_current_org_id, None)
         res_unauth = client.get("/api/v1/forecast/readiness")
         assert res_unauth.status_code == 401
     finally:
-        if prev_user_override is not None:
-            app.dependency_overrides[get_current_user] = prev_user_override
+        if prev_org_override is not None:
+            app.dependency_overrides[get_current_org_id] = prev_org_override
         else:
-            app.dependency_overrides.pop(get_current_user, None)
+            app.dependency_overrides.pop(get_current_org_id, None)
 
         if prev_db_override is not None:
             app.dependency_overrides[get_db] = prev_db_override

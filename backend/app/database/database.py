@@ -6,8 +6,23 @@ from sqlalchemy.orm import sessionmaker, declarative_base
 load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
+if DATABASE_URL and DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
 
-engine = create_engine(DATABASE_URL)
+engine_kwargs = {
+    "pool_pre_ping": True,
+    "pool_recycle": 300,
+}
+
+if DATABASE_URL and DATABASE_URL.startswith(("postgresql://", "postgresql+psycopg2://")):
+    engine_kwargs["connect_args"] = {
+        "keepalives": 1,
+        "keepalives_idle": 30,
+        "keepalives_interval": 10,
+        "keepalives_count": 5,
+    }
+
+engine = create_engine(DATABASE_URL, **engine_kwargs)
 
 SessionLocal = sessionmaker(
     autocommit=False,
@@ -24,9 +39,4 @@ def get_db():
     finally:
         db.close()
 
-try:
-    with engine.connect() as connection:
-        pass
-except Exception:
-    # Do not print raw exception to prevent leaking database credentials in logs
-    pass
+

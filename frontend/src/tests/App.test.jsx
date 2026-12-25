@@ -5,12 +5,12 @@ import { MemoryRouter } from 'react-router-dom';
 import App from '../App';
 
 describe('App', () => {
-  it('should render the application sidebar branding', () => {
+  it('should render the application branding', () => {
     render(
       <MemoryRouter>
         <App />
       </MemoryRouter>
     );
-    expect(screen.getByText('Smart Inventory')).toBeInTheDocument();
+    expect(screen.getAllByText('Smart Inventory').length).toBeGreaterThan(0);
   });
 });

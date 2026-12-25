@@ -17,22 +17,11 @@ if str(_ML_SRC) not in sys.path:
 from predictor import compute_step_features, predict_step, load_model
 from app.main import app
 from app.database.database import get_db
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_org_id
 from app.services.forecast_service import (
     get_continuous_sales_history,
     generate_forecast,
 )
-
-# Mock authenticated user
-class MockUser:
-    id = 1
-    class Role:
-        name = "admin"
-    role = Role()
-
-
-def override_get_current_user():
-    return MockUser()
 
 
 # ---------------------------------------------------------------------------
@@ -114,7 +103,7 @@ def test_continuous_calendar_reindexing_and_zero_fill():
     mock_query.group_by.return_value = mock_query
     mock_query.all.return_value = [mock_row1, mock_row2, mock_row3]
 
-    history, cutoff, start = get_continuous_sales_history(mock_db, product_id=1)
+    history, cutoff, start = get_continuous_sales_history(mock_db, product_id=1, organization_id=1)
 
     assert cutoff == yesterday
     assert start == today
@@ -150,7 +139,7 @@ def test_cold_start_tier1_zero_history():
     mock_query.group_by.return_value = mock_query
     mock_query.all.return_value = []
 
-    result = generate_forecast(mock_db, product_id=101, horizon_days=7)
+    result = generate_forecast(mock_db, product_id=101, organization_id=1, horizon_days=7)
 
     assert result["status"] == "INSUFFICIENT_HISTORY"
     assert result["model_status"] == "NONE"
@@ -193,7 +182,7 @@ def test_cold_start_tier2_partial_history():
     mock_query.group_by.return_value = mock_query
     mock_query.all.return_value = mock_rows
 
-    result = generate_forecast(mock_db, product_id=102, horizon_days=5)
+    result = generate_forecast(mock_db, product_id=102, organization_id=1, horizon_days=5)
 
     assert result["status"] == "PARTIAL_HISTORY"
     assert result["model_status"] == "BASELINE_HEURISTIC"
@@ -237,7 +226,7 @@ def test_tier3_default_sma28_baseline_forecasting():
     mock_query.group_by.return_value = mock_query
     mock_query.all.return_value = mock_rows
 
-    result = generate_forecast(mock_db, product_id=103, horizon_days=7)
+    result = generate_forecast(mock_db, product_id=103, organization_id=1, horizon_days=7)
 
     assert result["status"] == "SUCCESS"
     assert result["model_status"] == "BASELINE_HEURISTIC"
@@ -285,6 +274,7 @@ def test_tier3_catboost_v3_experimental_forecasting():
     result = generate_forecast(
         mock_db,
         product_id=104,
+        organization_id=1,
         horizon_days=7,
         discount_pct=10.0,
         holiday_flag=1,
@@ -338,6 +328,7 @@ def test_tier3_catboost_v2_legacy_audit_forecasting():
     result = generate_forecast(
         mock_db,
         product_id=105,
+        organization_id=1,
         horizon_days=7,
         model_preference="CATBOOST_V2_EXPERIMENTAL",
     )
@@ -384,7 +375,7 @@ def test_unseen_category_and_zero_sales_history():
     mock_query.all.return_value = mock_rows
 
     # Test baseline
-    res_base = generate_forecast(mock_db, product_id=106, horizon_days=7)
+    res_base = generate_forecast(mock_db, product_id=106, organization_id=1, horizon_days=7)
     assert res_base["forecast_method"] == "SMA_28_BASELINE"
     for f in res_base["forecasts"]:
         assert f["predicted_units"] == 0.0
@@ -394,6 +385,7 @@ def test_unseen_category_and_zero_sales_history():
     res_v3 = generate_forecast(
         mock_db,
         product_id=106,
+        organization_id=1,
         horizon_days=7,
         model_preference="CATBOOST_V3_EXPERIMENTAL",
     )
@@ -430,7 +422,7 @@ def test_no_database_mutations_or_automatic_orders():
     mock_query.group_by.return_value = mock_query
     mock_query.all.return_value = mock_rows
 
-    generate_forecast(mock_db, product_id=107, horizon_days=14)
+    generate_forecast(mock_db, product_id=107, organization_id=1, horizon_days=14)
 
     # Assert no mutation methods were called on the db session
     assert mock_db.add.call_count == 0
@@ -474,29 +466,32 @@ def test_api_forecast_demand_endpoint_default_baseline():
     mock_query.group_by.return_value = mock_query
     mock_query.all.return_value = mock_rows
 
-    app.dependency_overrides[get_current_user] = override_get_current_user
+    app.dependency_overrides[get_current_org_id] = lambda: 1
     app.dependency_overrides[get_db] = lambda: mock_db
     client = TestClient(app)
+    try:
+        response = client.post(
+            "/api/v1/forecast/demand",
+            json={
+                "product_id": 1,
+                "horizon_days": 7,
+                "holiday_flag": 0,
+                "discount_pct": 0.0,
+            },
+        )
 
-    response = client.post(
-        "/api/v1/forecast/demand",
-        json={
-            "product_id": 1,
-            "horizon_days": 7,
-            "holiday_flag": 0,
-            "discount_pct": 0.0,
-        },
-    )
-
-    assert response.status_code == 200
-    data = response.json()
-    assert data["product_id"] == 1
-    assert data["status"] == "SUCCESS"
-    assert data["model_status"] == "BASELINE_HEURISTIC"
-    assert data["forecast_method"] == "SMA_28_BASELINE"
-    assert len(data["forecasts"]) == 7
-    assert data["forecasts"][0]["predicted_units"] == 8.0
-    assert "restock_recommendation" in data
+        assert response.status_code == 200
+        data = response.json()
+        assert data["product_id"] == 1
+        assert data["status"] == "SUCCESS"
+        assert data["model_status"] == "BASELINE_HEURISTIC"
+        assert data["forecast_method"] == "SMA_28_BASELINE"
+        assert len(data["forecasts"]) == 7
+        assert data["forecasts"][0]["predicted_units"] == 8.0
+        assert "restock_recommendation" in data
+    finally:
+        app.dependency_overrides.pop(get_current_org_id, None)
+        app.dependency_overrides.pop(get_db, None)
 
 
 def test_api_forecast_catboost_v3_experimental():
@@ -525,25 +520,28 @@ def test_api_forecast_catboost_v3_experimental():
     mock_query.group_by.return_value = mock_query
     mock_query.all.return_value = mock_rows
 
-    app.dependency_overrides[get_current_user] = override_get_current_user
+    app.dependency_overrides[get_current_org_id] = lambda: 1
     app.dependency_overrides[get_db] = lambda: mock_db
     client = TestClient(app)
+    try:
+        response = client.post(
+            "/api/v1/forecast/demand",
+            json={
+                "product_id": 1,
+                "horizon_days": 7,
+                "model_preference": "CATBOOST_V3_EXPERIMENTAL",
+            },
+        )
 
-    response = client.post(
-        "/api/v1/forecast/demand",
-        json={
-            "product_id": 1,
-            "horizon_days": 7,
-            "model_preference": "CATBOOST_V3_EXPERIMENTAL",
-        },
-    )
-
-    assert response.status_code == 200
-    data = response.json()
-    assert data["status"] == "EXPERIMENTAL_SUCCESS"
-    assert data["model_status"] == "EXPERIMENTAL_UNVALIDATED"
-    assert data["forecast_method"] == "CATBOOST_V3_EXPERIMENTAL"
-    assert len(data["forecasts"]) == 7
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "EXPERIMENTAL_SUCCESS"
+        assert data["model_status"] == "EXPERIMENTAL_UNVALIDATED"
+        assert data["forecast_method"] == "CATBOOST_V3_EXPERIMENTAL"
+        assert len(data["forecasts"]) == 7
+    finally:
+        app.dependency_overrides.pop(get_current_org_id, None)
+        app.dependency_overrides.pop(get_db, None)
 
 
 def test_api_forecast_product_not_found():
@@ -554,33 +552,38 @@ def test_api_forecast_product_not_found():
     mock_query.filter.return_value = mock_query
     mock_query.first.return_value = None
 
-    app.dependency_overrides[get_current_user] = override_get_current_user
+    app.dependency_overrides[get_current_org_id] = lambda: 1
     app.dependency_overrides[get_db] = lambda: mock_db
     client = TestClient(app)
-
-    response = client.post(
-        "/api/v1/forecast/demand",
-        json={"product_id": 99999, "horizon_days": 7},
-    )
-    assert response.status_code == 404
-    assert "not found" in response.json()["detail"].lower()
+    try:
+        response = client.post(
+            "/api/v1/forecast/demand",
+            json={"product_id": 99999, "horizon_days": 7},
+        )
+        assert response.status_code == 404
+        assert "not found" in response.json()["detail"].lower()
+    finally:
+        app.dependency_overrides.pop(get_current_org_id, None)
+        app.dependency_overrides.pop(get_db, None)
 
 
 def test_api_forecast_validation_error():
     """Test 422 response when horizon_days > 90."""
-    app.dependency_overrides[get_current_user] = override_get_current_user
+    app.dependency_overrides[get_current_org_id] = lambda: 1
     client = TestClient(app)
-
-    response = client.post(
-        "/api/v1/forecast/demand",
-        json={"product_id": 1, "horizon_days": 100},
-    )
-    assert response.status_code == 422
+    try:
+        response = client.post(
+            "/api/v1/forecast/demand",
+            json={"product_id": 1, "horizon_days": 100},
+        )
+        assert response.status_code == 422
+    finally:
+        app.dependency_overrides.pop(get_current_org_id, None)
 
 
 def test_api_forecast_unauthorized():
     """Test 401 response when request is unauthenticated."""
-    old_override = app.dependency_overrides.pop(get_current_user, None)
+    old_override = app.dependency_overrides.pop(get_current_org_id, None)
     try:
         client = TestClient(app)
         response = client.post(
@@ -590,5 +593,5 @@ def test_api_forecast_unauthorized():
         assert response.status_code == 401
     finally:
         if old_override is not None:
-            app.dependency_overrides[get_current_user] = old_override
+            app.dependency_overrides[get_current_org_id] = old_override
 

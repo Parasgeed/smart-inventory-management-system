@@ -1,57 +1,67 @@
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
 from typing import List
 
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from app.auth.dependencies import AuthContext, get_current_membership, get_current_org_id
+from app.auth.permissions import admin_required, require_roles
 from app.database.database import get_db
 from app.models.invoice_model import Invoice
-from app.schemas.invoice_schema import InvoiceResponse, InvoiceGenerateRequest
+from app.schemas.invoice_schema import InvoiceGenerateRequest, InvoiceResponse
+from app.schemas.payment_schema import PaymentCreate, PaymentResponse
 from app.services.invoice_service import InvoiceService
 from app.services.payment_service import PaymentService
-from app.schemas.payment_schema import PaymentCreate, PaymentResponse
-from app.auth.dependencies import get_current_user
-from app.auth.permissions import admin_required
 
 router = APIRouter(
     prefix="/invoices",
-    tags=["Invoices"]
+    tags=["Invoices"],
 )
+
 
 @router.post("/", response_model=InvoiceResponse)
 def create_invoice(
     request: InvoiceGenerateRequest,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
+    ctx: AuthContext = Depends(require_roles("owner", "admin", "manager", "staff")),
 ):
-    # Only Admin and Manager (assuming staff isn't restricted from generate, let's keep it open to authenticated users per permissions)
-    # The requirement says "Staff can Generate invoices", so any logged in user can generate.
-    return InvoiceService.generate_invoice_from_so(db, request, current_user.id)
+    return InvoiceService.generate_invoice_from_so(
+        db, request, ctx.user.id, org_id=ctx.organization_id
+    )
 
 
 @router.get("/", response_model=List[InvoiceResponse])
 def get_invoices(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=200),
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
+    org_id: int = Depends(get_current_org_id),
 ):
-    return db.query(Invoice).order_by(Invoice.id.desc()).all()
+    return (
+        db.query(Invoice)
+        .filter(Invoice.organization_id == org_id)
+        .order_by(Invoice.id.desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
 
 
 @router.get("/{invoice_id}", response_model=InvoiceResponse)
 def get_invoice(
     invoice_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
+    org_id: int = Depends(get_current_org_id),
 ):
-    return InvoiceService.get_invoice(db, invoice_id)
+    return InvoiceService.get_invoice(db, invoice_id, org_id=org_id)
 
 
 @router.put("/{invoice_id}", response_model=InvoiceResponse)
 def update_invoice(
     invoice_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
+    ctx: AuthContext = Depends(get_current_membership),
 ):
-    # Simplified update for now, usually requires a schema
-    admin_required(current_user)
+    admin_required(ctx)
     raise HTTPException(status_code=501, detail="Not implemented")
 
 
@@ -59,10 +69,10 @@ def update_invoice(
 def delete_invoice(
     invoice_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
+    ctx: AuthContext = Depends(get_current_membership),
 ):
-    admin_required(current_user) # Only Admin/Manager can delete
-    invoice = InvoiceService.get_invoice(db, invoice_id)
+    admin_required(ctx)
+    invoice = InvoiceService.get_invoice(db, invoice_id, org_id=ctx.organization_id)
     db.delete(invoice)
     db.commit()
     return {"message": "Invoice deleted"}
@@ -72,9 +82,9 @@ def delete_invoice(
 def send_invoice(
     invoice_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
+    ctx: AuthContext = Depends(require_roles("owner", "admin", "manager", "staff")),
 ):
-    return InvoiceService.send_invoice(db, invoice_id)
+    return InvoiceService.send_invoice(db, invoice_id, org_id=ctx.organization_id)
 
 
 @router.post("/{invoice_id}/record-payment", response_model=PaymentResponse)
@@ -82,27 +92,28 @@ def record_payment(
     invoice_id: int,
     payment_data: PaymentCreate,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
+    ctx: AuthContext = Depends(require_roles("owner", "admin", "manager")),
 ):
-    return PaymentService.record_payment(db, invoice_id, payment_data)
+    return PaymentService.record_payment(
+        db, invoice_id, payment_data, org_id=ctx.organization_id
+    )
 
 
 @router.post("/{invoice_id}/void", response_model=InvoiceResponse)
 def void_invoice(
     invoice_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
+    ctx: AuthContext = Depends(get_current_membership),
 ):
-    admin_required(current_user) # Only Admin/Manager can void
-    return InvoiceService.void_invoice(db, invoice_id)
+    admin_required(ctx)
+    return InvoiceService.void_invoice(db, invoice_id, org_id=ctx.organization_id)
 
 
 @router.get("/{invoice_id}/pdf")
 def get_invoice_pdf(
     invoice_id: int,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
+    org_id: int = Depends(get_current_org_id),
 ):
-    invoice = InvoiceService.get_invoice(db, invoice_id)
-    # Mock returning PDF
+    invoice = InvoiceService.get_invoice(db, invoice_id, org_id=org_id)
     return {"message": f"PDF generated for {invoice.invoice_number}"}
