@@ -1,5 +1,6 @@
-"""Email delivery service supporting Resend API, SMTP, and non-prod dev links."""
+"""Email delivery service supporting Gmail API, SMTP, and non-prod dev links."""
 
+import base64
 from email.message import EmailMessage
 import html
 import json
@@ -37,47 +38,81 @@ def _get_from_address() -> str:
     return os.getenv("EMAIL_FROM", "no-reply@smartinventory.local").strip()
 
 
-def _send_via_resend(
-    api_key: str,
+def _send_via_gmail_api(
+    client_id: str,
+    client_secret: str,
+    refresh_token: str,
     to_email: str,
     subject: str,
     html_body: str,
     text_body: str,
+    sender_user: str = "me",
 ) -> Dict[str, Any]:
-    safe_subject = _sanitize_header(subject)
-    payload = json.dumps(
+    token_payload = urllib.parse.urlencode(
         {
-            "from": _get_from_address(),
-            "to": [to_email],
-            "subject": safe_subject,
-            "html": html_body,
-            "text": text_body,
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "refresh_token": refresh_token,
+            "grant_type": "refresh_token",
         }
     ).encode("utf-8")
+    token_req = urllib.request.Request(
+        "https://oauth2.googleapis.com/token",
+        data=token_payload,
+        method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    try:
+        with urllib.request.urlopen(token_req, timeout=10) as token_resp:
+            token_status = getattr(token_resp, "status", 200)
+            if not (200 <= token_status < 300):
+                logger.error("Gmail OAuth token exchange returned HTTP %s.", token_status)
+                return {"sent": False, "mode": "gmail_api_error"}
+            token_data = json.loads(token_resp.read().decode("utf-8"))
+            access_token = token_data.get("access_token") if isinstance(token_data, dict) else None
+            if not isinstance(access_token, str) or not access_token:
+                logger.error("Gmail OAuth token exchange returned no access token.")
+                return {"sent": False, "mode": "gmail_api_error"}
+    except urllib.error.HTTPError as exc:
+        logger.error("Gmail OAuth token exchange failed with HTTP %s.", exc.code)
+        return {"sent": False, "mode": "gmail_api_error"}
+    except Exception as exc:
+        logger.error("Gmail OAuth token exchange failed: %s.", type(exc).__name__)
+        return {"sent": False, "mode": "gmail_api_error"}
 
-    req = urllib.request.Request(
-        "https://api.resend.com/emails",
-        data=payload,
+    msg = EmailMessage()
+    msg["From"] = _sanitize_header(_get_from_address())
+    msg["To"] = _sanitize_header(to_email)
+    msg["Subject"] = _sanitize_header(subject)
+    msg.set_content(text_body)
+    msg.add_alternative(html_body, subtype="html")
+    encoded_raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+
+    safe_sender_user = urllib.parse.quote(sender_user.strip() or "me", safe="")
+    send_payload = json.dumps({"raw": encoded_raw}).encode("utf-8")
+    send_req = urllib.request.Request(
+        f"https://gmail.googleapis.com/gmail/v1/users/{safe_sender_user}/messages/send",
+        data=send_payload,
         method="POST",
         headers={
-            "Authorization": f"Bearer {api_key}",
+            "Authorization": f"Bearer {access_token}",
             "Content-Type": "application/json",
             "User-Agent": "SmartInventory/1.0",
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(send_req, timeout=10) as resp:
             status_code = getattr(resp, "status", 200)
             if 200 <= status_code < 300:
-                return {"sent": True, "mode": "resend"}
-            logger.error("Resend email delivery returned HTTP %s.", status_code)
-            return {"sent": False, "mode": "resend_error"}
+                return {"sent": True, "mode": "gmail_api"}
+            logger.error("Gmail API email delivery returned HTTP %s.", status_code)
+            return {"sent": False, "mode": "gmail_api_error"}
     except urllib.error.HTTPError as exc:
-        logger.error("Resend email delivery failed with HTTP %s.", exc.code)
-        return {"sent": False, "mode": "resend_error"}
+        logger.error("Gmail API email delivery failed with HTTP %s.", exc.code)
+        return {"sent": False, "mode": "gmail_api_error"}
     except Exception as exc:
-        logger.error("Resend email delivery failed: %s.", type(exc).__name__)
-        return {"sent": False, "mode": "resend_error"}
+        logger.error("Gmail API email delivery failed: %s.", type(exc).__name__)
+        return {"sent": False, "mode": "gmail_api_error"}
 
 
 def _send_via_smtp(
@@ -125,14 +160,20 @@ def send_email(
     preview_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Send an email using configured provider, or return a safe dev link off-prod."""
-    resend_api_key = os.getenv("RESEND_API_KEY", "").strip()
-    if resend_api_key:
-        return _send_via_resend(
-            api_key=resend_api_key,
+    gmail_client_id = os.getenv("GMAIL_CLIENT_ID", "").strip()
+    gmail_client_secret = os.getenv("GMAIL_CLIENT_SECRET", "").strip()
+    gmail_refresh_token = os.getenv("GMAIL_REFRESH_TOKEN", "").strip()
+    if gmail_client_id and gmail_client_secret and gmail_refresh_token:
+        gmail_sender_user = os.getenv("GMAIL_SENDER_USER", "me").strip() or "me"
+        return _send_via_gmail_api(
+            client_id=gmail_client_id,
+            client_secret=gmail_client_secret,
+            refresh_token=gmail_refresh_token,
             to_email=to_email,
             subject=subject,
             html_body=html_body,
             text_body=text_body,
+            sender_user=gmail_sender_user,
         )
 
     smtp_host = os.getenv("SMTP_HOST", "").strip()
