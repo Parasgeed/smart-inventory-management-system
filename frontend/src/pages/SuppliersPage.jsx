@@ -1,5 +1,5 @@
 // frontend/src/pages/SuppliersPage.jsx
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import client from '../api/client';
 
 function SuppliersPage() {
@@ -26,11 +26,7 @@ function SuppliersPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
-  useEffect(() => {
-    fetchSuppliers();
-  }, []);
-
-  const fetchSuppliers = async () => {
+  const fetchSuppliers = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
@@ -42,7 +38,14 @@ function SuppliersPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchSuppliers();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [fetchSuppliers]);
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;

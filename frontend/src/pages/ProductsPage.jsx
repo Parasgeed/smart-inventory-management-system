@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import client from '../api/client';
 
@@ -65,17 +65,7 @@ function ProductsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
-  const [currentUser, setCurrentUser] = useState(null);
-
-  useEffect(() => {
-    const userString = localStorage.getItem('user');
-    if (userString) {
-      setCurrentUser(JSON.parse(userString));
-    }
-    fetchData();
-  }, []);
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
@@ -93,7 +83,14 @@ function ProductsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchData();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [fetchData]);
 
   const fetchProductLogs = async (productId) => {
     setLogsLoading(true);
@@ -421,10 +418,6 @@ function ProductsPage() {
     currentPage * itemsPerPage
   );
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [search, selectedCategory, selectedSupplier, selectedStatus]);
-
   return (
     <div className="space-y-6 font-sans">
       {/* Header and Add button */}
@@ -452,13 +445,13 @@ function ProductsPage() {
               type="text" 
               placeholder="Search by name, SKU or barcode..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setCurrentPage(1); }}
               className="px-4 py-2 bg-canvas-light border border-hairline-light rounded-md text-ink placeholder-shade-40 text-body-md focus:outline-none focus:ring-1 focus:ring-ink"
             />
             
             <select
               value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
+              onChange={(e) => { setSelectedCategory(e.target.value); setCurrentPage(1); }}
               className="px-4 py-2 bg-canvas-light border border-hairline-light rounded-md text-ink text-body-md focus:outline-none focus:ring-1 focus:ring-ink"
             >
               <option value="">All Categories ({categories.length})</option>
@@ -467,7 +460,7 @@ function ProductsPage() {
 
             <select
               value={selectedSupplier}
-              onChange={(e) => setSelectedSupplier(e.target.value)}
+              onChange={(e) => { setSelectedSupplier(e.target.value); setCurrentPage(1); }}
               className="px-4 py-2 bg-canvas-light border border-hairline-light rounded-md text-ink text-body-md focus:outline-none focus:ring-1 focus:ring-ink"
             >
               <option value="">All Suppliers ({suppliers.length})</option>
@@ -476,7 +469,7 @@ function ProductsPage() {
 
             <select
               value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
+              onChange={(e) => { setSelectedStatus(e.target.value); setCurrentPage(1); }}
               className="px-4 py-2 bg-canvas-light border border-hairline-light rounded-md text-ink text-body-md focus:outline-none focus:ring-1 focus:ring-ink"
             >
               <option value="">All Stock Statuses</option>

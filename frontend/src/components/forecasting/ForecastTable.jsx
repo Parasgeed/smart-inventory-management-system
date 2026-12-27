@@ -8,11 +8,10 @@ export default function ForecastTable({
   if (!forecasts || forecasts.length === 0) return null;
 
   // Calculate cumulative units
-  let runningSum = 0;
-  const rows = forecasts.map((item) => {
+  const rows = forecasts.reduce((acc, item) => {
     const units = Number(item.predicted_units) || 0;
-    runningSum += units;
-    let dayOfWeek = '';
+    const prevCumulative = acc.length > 0 ? acc[acc.length - 1].cumulativeUnits : 0;
+    let dayOfWeek;
     try {
       const d = new Date(item.date + 'T00:00:00');
       dayOfWeek = d.toLocaleDateString(undefined, { weekday: 'long' });
@@ -20,13 +19,14 @@ export default function ForecastTable({
       dayOfWeek = '—';
     }
 
-    return {
+    acc.push({
       date: item.date,
       dayOfWeek,
       predictedUnits: units,
-      cumulativeUnits: runningSum,
-    };
-  });
+      cumulativeUnits: prevCumulative + units,
+    });
+    return acc;
+  }, []);
 
   const handleExportCsv = () => {
     const headers = ['Date', 'Day of Week', 'Predicted Units', 'Cumulative Units'];

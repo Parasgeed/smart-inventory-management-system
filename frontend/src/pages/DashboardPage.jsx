@@ -1,5 +1,5 @@
 // frontend/src/pages/DashboardPage.jsx
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import client from '../api/client';
 
@@ -21,11 +21,7 @@ function DashboardPage() {
 
   const navigate = useNavigate();
 
-  useEffect(() => {
-    fetchDashboardData();
-  }, [deadStockDays]);
-
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
@@ -66,7 +62,14 @@ function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [deadStockDays]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchDashboardData();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [fetchDashboardData]);
 
   if (loading) {
     return (
@@ -102,7 +105,7 @@ function DashboardPage() {
         <p className="text-caption text-shade-50">Real-time performance metrics, inventory health, and revenue indicators.</p>
       </div>
 
-      {/* KPI Cards: Level 3 Soft Shadow from Design.md */}
+      {/* KPI Cards: Level 3 Soft Shadow from docs/DESIGN.md */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         
         <div className="bg-canvas-light p-6 rounded-lg border border-hairline-light shadow-[0_8px_8px_rgba(0,0,0,0.03),_0_4px_4px_rgba(0,0,0,0.03),_0_2px_2px_rgba(0,0,0,0.03),_0_0_0_1px_rgba(0,0,0,0.03)] hover:translate-y-[-2px] transition-all duration-300 overflow-hidden">

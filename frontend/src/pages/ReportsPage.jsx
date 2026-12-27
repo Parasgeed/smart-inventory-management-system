@@ -1,5 +1,5 @@
 // frontend/src/pages/ReportsPage.jsx
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import client from '../api/client';
 
 function ReportsPage() {
@@ -12,11 +12,7 @@ function ReportsPage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
-  useEffect(() => {
-    fetchReportData();
-  }, [activeTab]);
-
-  async function fetchReportData() {
+  const fetchReportData = useCallback(async () => {
     setLoading(true);
     setError('');
     setData([]);
@@ -38,7 +34,37 @@ function ReportsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeTab, startDate, endDate]);
+
+  useEffect(() => {
+    let active = true;
+    const loadTabReport = async () => {
+      setLoading(true);
+      setError('');
+      setData([]);
+      try {
+        const response = await client.get(`/reports/${activeTab}`);
+        if (active) {
+          setData(response.data);
+        }
+      } catch (err) {
+        console.error('Failed to fetch report:', err);
+        if (active) {
+          setError('Failed to generate report. Check input filters.');
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+
+    const timer = setTimeout(loadTabReport, 0);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [activeTab]);
 
   const handleExportCSV = async () => {
     try {

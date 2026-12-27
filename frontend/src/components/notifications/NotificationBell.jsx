@@ -7,20 +7,26 @@ const NotificationBell = () => {
   const [showDropdown, setShowDropdown] = useState(false);
   const dropdownRef = useRef(null);
 
-  const fetchNotifications = async () => {
-    try {
-      const response = await client.get('/notifications/');
-      setNotifications(response.data || []);
-    } catch (error) {
-      console.error('Failed to fetch notifications:', error);
-    }
-  };
-
   useEffect(() => {
+    let active = true;
+    const fetchNotifications = async () => {
+      try {
+        const response = await client.get('/notifications/');
+        if (active) {
+          setNotifications(response.data || []);
+        }
+      } catch (error) {
+        console.error('Failed to fetch notifications:', error);
+      }
+    };
+
     fetchNotifications();
     // Poll every 60 seconds
     const interval = setInterval(fetchNotifications, 60000);
-    return () => clearInterval(interval);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
   }, []);
 
   useEffect(() => {

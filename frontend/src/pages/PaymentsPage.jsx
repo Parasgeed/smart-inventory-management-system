@@ -24,7 +24,10 @@ function PaymentsPage() {
   };
 
   useEffect(() => {
-    fetchData();
+    const timer = setTimeout(() => {
+      fetchData();
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   const filteredPayments = payments.filter(payment => {

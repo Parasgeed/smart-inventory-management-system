@@ -1,6 +1,20 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import client from '../api/client';
+
+const STATUS_COLORS = {
+  DRAFT: 'bg-shade-30 text-ink',
+  SENT: 'bg-blue-100 text-blue-800',
+  PARTIALLY_PAID: 'bg-yellow-100 text-yellow-800',
+  PAID: 'bg-aloe-10 text-ink',
+  OVERDUE: 'bg-red-100 text-red-800',
+  VOID: 'bg-shade-40 text-on-primary',
+};
+
+function StatusBadge({ status }) {
+  const color = STATUS_COLORS[status] || STATUS_COLORS.DRAFT;
+  return <span className={`px-3 py-1 rounded-full text-xs font-semibold ${color}`}>{status}</span>;
+}
 
 function InvoiceDetailPage() {
   const { id } = useParams();
@@ -23,7 +37,7 @@ function InvoiceDetailPage() {
   const [voidingInvoice, setVoidingInvoice] = useState(false);
   const [voidError, setVoidError] = useState('');
 
-  const fetchInvoice = async () => {
+  const fetchInvoice = useCallback(async () => {
     setLoading(true);
     try {
       const res = await client.get(`/invoices/${id}`);
@@ -34,17 +48,20 @@ function InvoiceDetailPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [id]);
 
   useEffect(() => {
-    fetchInvoice();
-  }, [id]);
+    const timer = setTimeout(() => {
+      fetchInvoice();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [fetchInvoice]);
 
   const handleSendInvoice = async () => {
     try {
       await client.post(`/invoices/${id}/send`);
       fetchInvoice();
-    } catch (err) {
+    } catch {
       alert('Failed to send invoice');
     }
   };
@@ -158,19 +175,6 @@ function InvoiceDetailPage() {
   if (error || !invoice) {
     return <div className="p-xl text-danger">{error || 'Invoice not found'}</div>;
   }
-
-  const StatusBadge = ({ status }) => {
-    const colors = {
-      DRAFT: 'bg-shade-30 text-ink',
-      SENT: 'bg-blue-100 text-blue-800',
-      PARTIALLY_PAID: 'bg-yellow-100 text-yellow-800',
-      PAID: 'bg-aloe-10 text-ink',
-      OVERDUE: 'bg-red-100 text-red-800',
-      VOID: 'bg-shade-40 text-on-primary',
-    };
-    const color = colors[status] || colors.DRAFT;
-    return <span className={`px-3 py-1 rounded-full text-xs font-semibold ${color}`}>{status}</span>;
-  };
 
   return (
     <div className="flex flex-col h-full font-sans pb-xl">

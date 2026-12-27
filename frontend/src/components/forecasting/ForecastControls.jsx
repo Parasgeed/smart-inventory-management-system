@@ -1,5 +1,5 @@
 // frontend/src/components/forecasting/ForecastControls.jsx
-import { useState, useId } from 'react';
+import { useId } from 'react';
 
 const HORIZON_OPTIONS = [
   { label: '7 Days', value: 7 },
@@ -33,7 +33,6 @@ export default function ForecastControls({
   const modelSelectId = useId();
   const holidayCheckId = useId();
   const discountInputId = useId();
-  const [scenarioOpen, setScenarioOpen] = useState(true);
 
   const handleProductSelect = (e) => {
     const val = e.target.value;
