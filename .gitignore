@@ -15,17 +15,24 @@ __pycache__/
 htmlcov/
 coverage.xml
 
-# Environment
+# Environment & Secrets
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+client_secret*.json
+token.json
+gmail_token.json
 
-# VS Code
+# IDE & OS files
 .vscode/
-
-# OS files
+.idea/
 .DS_Store
 Thumbs.db
 
-# Playwright
+# Playwright & test artifacts
 node_modules/
 /test-results/
 /playwright-report/
@@ -33,16 +40,34 @@ node_modules/
 /playwright/.cache/
 /playwright/.auth/
 .playwright-mcp/
+.playwright-mcp/*.png
 
-# Temporary files
-test_api*.py
-*.png
+# Local databases & SQL dumps
 *.db
 *.sqlite
 *.sqlite3
-catboost_info/
-Machine learning/models/random_forest_demand_model.pkl
-
-#inventorydata
 inventory_data.sql
 inventory_fixed.sql
+
+# Temporary scripts
+test_api*.py
+
+# ML training artifacts & generated plots (keep active CatBoost models & evaluation CSVs)
+catboost_info/
+ml/graph/*.png
+ml/models/*.npy
+ml/models/random_forest_demand_model.pkl
+ml/models/xgboost_demand_model.pkl
+ml/models/lightgbm_demand_model.pkl
+ml/models/catboost_demand_model.pkl
+ml/models/catboost_optuna_demand_model.cbm
+ml/models/catboost_optuna_feature_metadata.pkl
+ml/models/catboost_optuna_study.pkl
+ml/models/categorical_encoder.pkl
+ml/models/feature_metadata.pkl
+
+# Local AI / agent tooling & internal planning notes (preserved locally, not tracked)
+.agents/
+AGENTS.md
+gemini.md
+plans/

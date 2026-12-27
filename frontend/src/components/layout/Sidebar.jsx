@@ -37,7 +37,7 @@ const NavLink = ({ to, icon: Icon, onNavigate, children }) => {
 
 /**
  * Sidebar component for main navigation.
- * Conforms to `nav-bar-dark` from Design.md.
+ * Conforms to `nav-bar-dark` from docs/DESIGN.md.
  */
 const Sidebar = ({ onNavigate, showCloseButton = false, onClose }) => {
   const { user, isAdmin } = useAuth();

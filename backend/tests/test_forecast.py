@@ -10,7 +10,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 # Ensure ML package is on path
-_ML_SRC = Path(__file__).resolve().parents[2] / "Machine learning" / "src"
+_ML_SRC = Path(__file__).resolve().parents[2] / "ml" / "src"
 if str(_ML_SRC) not in sys.path:
     sys.path.insert(0, str(_ML_SRC))
 

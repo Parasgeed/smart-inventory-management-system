@@ -5,6 +5,6 @@
 html, body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  /* Per Design.md, ss03 is enabled globally */
+  /* Per docs/DESIGN.md, ss03 is enabled globally */
   font-feature-settings: "ss03";
 }

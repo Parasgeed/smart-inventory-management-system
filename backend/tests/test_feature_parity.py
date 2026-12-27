@@ -18,8 +18,8 @@ import pandas as pd
 import pytest
 
 # Ensure ML package is available on path
-_ML_SRC = Path(__file__).resolve().parents[2] / "Machine learning" / "src"
-_ML_MODELS = Path(__file__).resolve().parents[2] / "Machine learning" / "models"
+_ML_SRC = Path(__file__).resolve().parents[2] / "ml" / "src"
+_ML_MODELS = Path(__file__).resolve().parents[2] / "ml" / "models"
 
 if str(_ML_SRC) not in sys.path:
     sys.path.insert(0, str(_ML_SRC))

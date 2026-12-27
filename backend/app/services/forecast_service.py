@@ -16,7 +16,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 # Ensure ML package is available on path
-_ML_SRC = Path(__file__).resolve().parents[3] / "Machine learning" / "src"
+_ML_SRC = Path(__file__).resolve().parents[3] / "ml" / "src"
 if str(_ML_SRC) not in sys.path:
     sys.path.insert(0, str(_ML_SRC))
 
