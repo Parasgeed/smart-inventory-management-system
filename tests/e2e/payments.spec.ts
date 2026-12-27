@@ -1,69 +1,85 @@
 import { test, expect } from '@playwright/test';
+import { FRONTEND_URL, buildMockJwt } from './helpers';
 
 test.describe('Payments Feature E2E', () => {
-  test('should navigate to payments page and verify its presence', async ({ page }) => {
-    // 1. Mock authentication and initial data
-    // Add a catch-all for any other API requests so they don't return 401 and cause a redirect
+  test('should navigate to payments page and verify mocked payment records', async ({ page }) => {
+    const mockToken = buildMockJwt({
+      sub: 'admin@example.com',
+      user_id: 1,
+      org_id: 1,
+      role_id: 1,
+      role: 'owner',
+    });
+    const mockUser = {
+      id: 1,
+      username: 'e2e_owner',
+      full_name: 'E2E Owner',
+      email: 'admin@example.com',
+      role_id: 1,
+      role_name: 'owner',
+      organization_id: 1,
+      organization_name: 'E2E Test Workspace',
+      organization_slug: 'e2e-test-workspace',
+      is_active: true,
+      email_verified: true,
+    };
+
+    // Mock backend API calls for isolated UI payment verification
     await page.route('**/api/v1/**', async (route, request) => {
       const url = request.url();
-      if (url.includes('/dashboard/summary')) {
+      if (url.includes('/auth/me')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(mockUser),
+        });
+      } else if (url.includes('/payments/')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              id: 1,
+              invoice_id: 101,
+              payment_date: new Date().toISOString(),
+              payment_method: 'Credit Card',
+              payment_reference: 'TXN-12345',
+              amount: 150.0,
+            },
+          ]),
+        });
+      } else if (url.includes('/dashboard/summary')) {
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({}) });
+      } else if (url.includes('/settings/public')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ org_name: 'E2E Test Workspace', currency_symbol: '₹' }),
+        });
       } else {
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
       }
     });
 
-    await page.route('**/api/v1/auth/me', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ id: 1, email: 'admin@example.com', role: 'admin' })
-      });
-    });
+    // Inject a syntactically valid, unexpired JWT matching AuthContext validation
+    await page.addInitScript(
+      ({ token, user }) => {
+        localStorage.setItem('token', token);
+        localStorage.setItem('refresh_token', 'mock-refresh-token');
+        localStorage.setItem('user', JSON.stringify(user));
+      },
+      { token: mockToken, user: mockUser }
+    );
 
-    await page.route('**/api/v1/payments/', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify([
-          {
-            id: 1,
-            invoice_id: 101,
-            payment_date: new Date().toISOString(),
-            payment_method: 'Credit Card',
-            payment_reference: 'TXN-12345',
-            amount: 150.00
-          }
-        ])
-      });
-    });
+    await page.goto(`${FRONTEND_URL}/`);
 
-    // 2. Inject a fake token into localStorage to bypass the login screen redirect
-    await page.addInitScript(() => {
-      localStorage.setItem('token', 'fake-jwt-token');
-      localStorage.setItem('user', JSON.stringify({ id: 1, email: 'admin@example.com', role: 'admin' }));
-    });
-
-    // 3. Navigate to the app (Dashboard)
-    await page.goto('http://localhost:5173/');
-
-    // 4. Navigate to the newly created Payments page using the Sidebar link
     const paymentsLink = page.locator('nav').getByRole('link', { name: 'Payments' });
     await expect(paymentsLink).toBeVisible();
     await paymentsLink.click();
 
-    // 5. Verify we are on the Payments page
-    await expect(page).toHaveURL(/.*\/payments/);
-    
-    // Verify the page title/header
-    const heading = page.getByRole('heading', { name: 'Payments' });
-    await expect(heading).toBeVisible();
-
-    // 6. Verify the mocked data table is visible
-    const tableVisible = page.locator('table');
-    await expect(tableVisible).toBeVisible();
-
-    // Verify the mocked data is displayed
+    await expect(page).toHaveURL(/\/payments/);
+    await expect(page.getByRole('main').getByRole('heading', { name: 'Payments' })).toBeVisible();
+    await expect(page.locator('table')).toBeVisible();
     await expect(page.getByText('TXN-12345')).toBeVisible();
     await expect(page.getByText('150.00')).toBeVisible();
   });
