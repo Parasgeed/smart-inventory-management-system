@@ -61,7 +61,7 @@ export default function VerifyEmailPage() {
     setResendLoading(true);
     try {
       const res = await client.post('/auth/resend-verification', { email: email.trim() });
-      setResendMessage(res.data?.message || 'Verification email sent. Please check your inbox.');
+      setResendMessage(res.data?.message || 'Verification email sent. Please check your inbox and spam folder.');
       setDevUrl(res.data?.dev_verification_url || '');
     } catch (apiErr) {
       setResendError(extractErrorMessage(apiErr, 'Could not resend verification email.'));

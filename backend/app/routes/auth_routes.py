@@ -1016,7 +1016,8 @@ def resend_verification(
 ):
     """Send a fresh verification email without disclosing account existence."""
     generic_msg = (
-        "If an unverified account exists for that email, a verification link has been sent."
+        "If an unverified account exists for that email, a verification link has been sent. "
+        "Please check your inbox and spam folder."
     )
     user = (
         db.query(User)
@@ -1077,7 +1078,8 @@ def forgot_password(
 ):
     """Initiate password reset without enumerating whether the email exists."""
     generic_msg = (
-        "If an account exists for that email, a password reset link has been sent."
+        "If an account exists with this email, a password reset link will be sent. "
+        "Please check your inbox and spam folder."
     )
     user = (
         db.query(User)

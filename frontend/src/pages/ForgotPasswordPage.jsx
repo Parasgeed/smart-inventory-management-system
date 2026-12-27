@@ -33,7 +33,7 @@ export default function ForgotPasswordPage() {
       setSubmitted(true);
       setMessage(
         res.data?.message ||
-          'If an account exists for that email, we sent a password reset link.'
+          'If an account exists with this email, a password reset link will be sent. Please check your inbox and spam folder.'
       );
       setDevResetUrl(res.data?.dev_reset_url || '');
     } catch (apiErr) {
@@ -62,7 +62,7 @@ export default function ForgotPasswordPage() {
         <div className="space-y-5">
           <StatusBanner variant="success">{message}</StatusBanner>
           <p className="text-caption text-shade-60 leading-relaxed">
-            Check your inbox for a link to choose a new password. The link expires shortly for your security.
+            Please check your inbox and spam folder for a link to choose a new password. The link expires shortly for your security.
           </p>
           {devResetUrl && <DevLinkCard url={devResetUrl} label="Password reset link" />}
           <div className="space-y-3 pt-1">

@@ -280,7 +280,7 @@ function SettingsPage() {
         role_name: inviteForm.role_name,
       });
       setInviteResult(res.data);
-      setSuccess(`Invitation sent to ${inviteForm.email.trim()}.`);
+      setSuccess(`Invitation sent to ${inviteForm.email.trim()}. Please ask them to check their inbox and spam folder.`);
       fetchTeamData();
     } catch (err) {
       setInviteError(extractErrorMessage(err, 'Failed to send invitation.'));

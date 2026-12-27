@@ -143,7 +143,7 @@ export default function SignupPage() {
           </StatusBanner>
 
           <p className="text-caption text-shade-60 leading-relaxed">
-            Click the verification link sent to{' '}
+            Please check your inbox and spam folder and click the verification link sent to{' '}
             <span className="font-semibold text-ink">{result.email || form.email}</span>{' '}
             to activate your owner account and sign in.
           </p>

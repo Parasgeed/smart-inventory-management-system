@@ -125,7 +125,7 @@ function LoginPage() {
       const res = await client.post('/auth/resend-verification', { email: email.trim() });
       setResendState({
         loading: false,
-        message: res.data?.message || 'Verification email sent. Please check your inbox.',
+        message: res.data?.message || 'Verification email sent. Please check your inbox and spam folder.',
         devUrl: res.data?.dev_verification_url || '',
         error: '',
       });
