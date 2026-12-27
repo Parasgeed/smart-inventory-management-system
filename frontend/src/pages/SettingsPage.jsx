@@ -9,6 +9,8 @@ import PasswordField from '../components/auth/PasswordField';
 import PasswordStrength from '../components/auth/PasswordStrength';
 import StatusBanner from '../components/auth/StatusBanner';
 import {
+  DEMO_RESTRICTED_MESSAGE,
+  dispatchDemoRestricted,
   extractErrorMessage,
   validateEmail,
   validatePasswordRules,
@@ -36,7 +38,7 @@ function formatDate(value) {
 }
 
 function SettingsPage() {
-  const { user: currentUser, isAdmin, updateTokens, logoutAll } = useAuth();
+  const { user: currentUser, isAdmin, isDemo, updateTokens, logoutAll } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -239,6 +241,10 @@ function SettingsPage() {
 
   const handleSaveSettings = async (e) => {
     e.preventDefault();
+    if (isDemo) {
+      dispatchDemoRestricted();
+      return;
+    }
     if (!isAdmin) return;
     setSaving(true);
     setError('');
@@ -257,6 +263,10 @@ function SettingsPage() {
 
   // Invite Member Handlers
   const openInviteModal = () => {
+    if (isDemo) {
+      dispatchDemoRestricted();
+      return;
+    }
     setInviteForm({ email: '', role_name: 'staff' });
     setInviteError('');
     setInviteResult(null);
@@ -331,6 +341,10 @@ function SettingsPage() {
 
   // Accessible confirmation actions
   const requestDeactivateUser = (member) => {
+    if (isDemo) {
+      dispatchDemoRestricted();
+      return;
+    }
     setConfirmState({
       isOpen: true,
       type: 'deactivate-user',
@@ -343,6 +357,10 @@ function SettingsPage() {
   };
 
   const requestRevokeInvite = (invite) => {
+    if (isDemo) {
+      dispatchDemoRestricted();
+      return;
+    }
     setConfirmState({
       isOpen: true,
       type: 'revoke-invite',
@@ -355,6 +373,10 @@ function SettingsPage() {
   };
 
   const requestLogoutAll = () => {
+    if (isDemo) {
+      dispatchDemoRestricted();
+      return;
+    }
     setConfirmState({
       isOpen: true,
       type: 'logout-all',
@@ -402,6 +424,10 @@ function SettingsPage() {
   // Change Password Handler
   const handleChangePassword = async (e) => {
     e.preventDefault();
+    if (isDemo) {
+      dispatchDemoRestricted();
+      return;
+    }
     setPwError('');
     setPwSuccess('');
 
@@ -735,8 +761,9 @@ function SettingsPage() {
             <div className="flex justify-end pt-4 border-t border-hairline-light">
               <button
                 type="submit"
-                disabled={saving}
-                className="min-h-[44px] px-xl py-2.5 text-caption font-semibold text-on-primary bg-primary rounded-full hover:bg-shade-70 transition-colors disabled:opacity-50 cursor-pointer"
+                disabled={saving || !isAdmin || isDemo}
+                title={isDemo ? DEMO_RESTRICTED_MESSAGE : undefined}
+                className="min-h-[44px] px-xl py-2.5 text-caption font-semibold text-on-primary bg-primary rounded-full hover:bg-shade-70 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 {saving ? 'Saving...' : 'Save Configurations'}
               </button>
@@ -1039,8 +1066,9 @@ function SettingsPage() {
                 <div className="pt-2">
                   <button
                     type="submit"
-                    disabled={pwSubmitting}
-                    className="min-h-[44px] px-xl py-2.5 text-caption font-semibold text-on-primary bg-primary rounded-full hover:bg-shade-70 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ink transition-colors disabled:opacity-50 cursor-pointer"
+                    disabled={pwSubmitting || isDemo}
+                    title={isDemo ? DEMO_RESTRICTED_MESSAGE : undefined}
+                    className="min-h-[44px] px-xl py-2.5 text-caption font-semibold text-on-primary bg-primary rounded-full hover:bg-shade-70 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ink transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                   >
                     {pwSubmitting ? 'Updating password...' : 'Update Password'}
                   </button>
@@ -1056,7 +1084,9 @@ function SettingsPage() {
               <button
                 type="button"
                 onClick={requestLogoutAll}
-                className="min-h-[44px] px-xl py-2.5 text-caption font-semibold text-red-700 bg-canvas-light border border-red-300 rounded-full hover:bg-red-50 transition-colors cursor-pointer"
+                aria-disabled={isDemo}
+                title={isDemo ? DEMO_RESTRICTED_MESSAGE : undefined}
+                className={`min-h-[44px] px-xl py-2.5 text-caption font-semibold text-red-700 bg-canvas-light border border-red-300 rounded-full transition-colors cursor-pointer ${isDemo ? 'opacity-60' : 'hover:bg-red-50'}`}
               >
                 Sign out of all devices
               </button>

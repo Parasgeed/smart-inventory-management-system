@@ -152,6 +152,7 @@ class UserSummary(BaseModel):
     organization_slug: str
     is_active: bool
     email_verified: bool
+    is_demo: bool = False
     last_login_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
@@ -162,6 +163,14 @@ class TokenResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     expires_in: int
+    user: UserSummary
+
+
+class DemoTokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    is_demo: bool = True
     user: UserSummary
 
 

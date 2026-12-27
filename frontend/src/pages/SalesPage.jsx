@@ -1,7 +1,10 @@
 import { useState, useEffect } from 'react';
 import client from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { DEMO_RESTRICTED_MESSAGE, dispatchDemoRestricted } from '../utils/auth';
 
 function SalesPage() {
+  const { isDemo } = useAuth();
   const [salesOrders, setSalesOrders] = useState([]);
   const [products, setProducts] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -256,8 +259,17 @@ function SalesPage() {
           <p className="text-caption text-shade-50">Manage the order-to-cash workflow from draft to fulfilled shipment.</p>
         </div>
         <button 
-          onClick={() => setCreateModalOpen(true)}
-          className="px-xl py-2.5 text-body-md font-semibold text-on-primary bg-primary rounded-full hover:bg-shade-70 transition-colors duration-200 cursor-pointer"
+          type="button"
+          onClick={() => {
+            if (isDemo) {
+              dispatchDemoRestricted();
+              return;
+            }
+            setCreateModalOpen(true);
+          }}
+          aria-disabled={isDemo}
+          title={isDemo ? DEMO_RESTRICTED_MESSAGE : undefined}
+          className={`px-xl py-2.5 text-body-md font-semibold text-on-primary bg-primary rounded-full transition-colors duration-200 cursor-pointer ${isDemo ? 'opacity-60 hover:bg-primary' : 'hover:bg-shade-70'}`}
         >
           New Order
         </button>

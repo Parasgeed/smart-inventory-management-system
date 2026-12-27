@@ -1,8 +1,11 @@
 // frontend/src/pages/SuppliersPage.jsx
 import { useState, useEffect, useCallback } from 'react';
 import client from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { DEMO_RESTRICTED_MESSAGE, dispatchDemoRestricted } from '../utils/auth';
 
 function SuppliersPage() {
+  const { isDemo } = useAuth();
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -53,6 +56,10 @@ function SuppliersPage() {
   };
 
   const handleOpenCreate = () => {
+    if (isDemo) {
+      dispatchDemoRestricted();
+      return;
+    }
     setEditSupplier(null);
     setForm(initialForm);
     setFormError('');
@@ -142,8 +149,11 @@ function SuppliersPage() {
           <p className="text-caption text-shade-50">Manage vendor contact cards, phone records, GST identifiers, and shipping origins.</p>
         </div>
         <button 
+          type="button"
           onClick={handleOpenCreate}
-          className="px-xl py-2.5 text-body-md font-semibold text-on-primary bg-primary rounded-full hover:bg-shade-70 transition-colors duration-200 cursor-pointer"
+          aria-disabled={isDemo}
+          title={isDemo ? DEMO_RESTRICTED_MESSAGE : undefined}
+          className={`px-xl py-2.5 text-body-md font-semibold text-on-primary bg-primary rounded-full transition-colors duration-200 cursor-pointer ${isDemo ? 'opacity-60 hover:bg-primary' : 'hover:bg-shade-70'}`}
         >
           Add Supplier
         </button>

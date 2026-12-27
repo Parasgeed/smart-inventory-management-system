@@ -2,19 +2,120 @@
 
 from dataclasses import dataclass
 from datetime import timezone
+import posixpath
 from typing import Any, Dict
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session, joinedload
 
-from app.auth.auth import verify_token
+from app.auth.auth import (
+    DEMO_ORG_SLUG,
+    DEMO_RESTRICTED_MESSAGE,
+    DEMO_USER_EMAIL,
+    verify_token,
+)
 from app.database.database import get_db
 from app.models.membership_model import Membership
 from app.models.organization_model import Organization
 from app.models.user_model import User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+
+# Deny-by-default allowlist for read-only demo workspace sessions.
+DEMO_ALLOWED_METHODS_PREFLIGHT = frozenset({"OPTIONS", "HEAD"})
+DEMO_ALLOWED_ENDPOINTS: Dict[str, Dict[str, tuple[str, ...]]] = {
+    "GET": {
+        "exact": (
+            "/api/v1/auth/me",
+            "/api/v1/settings/public",
+        ),
+        "prefixes": (
+            "/api/v1/dashboard",
+            "/api/v1/products",
+            "/api/v1/categories",
+            "/api/v1/suppliers",
+            "/api/v1/customers",
+            "/api/v1/purchases",
+            "/api/v1/purchase-returns",
+            "/api/v1/sales-orders",
+            "/api/v1/sales-returns",
+            "/api/v1/invoices",
+            "/api/v1/payments",
+            "/api/v1/inventory-logs",
+            "/api/v1/reports",
+            "/api/v1/search",
+            "/api/v1/notifications",
+            "/api/v1/forecast/readiness",
+        ),
+    },
+    "POST": {
+        "exact": (
+            "/api/v1/forecast/demand",
+            "/api/v1/forecast/backtest",
+            "/api/v1/auth/logout",
+        ),
+        "prefixes": (),
+    },
+}
+
+
+def _normalize_request_path(path: str) -> str:
+    """Normalize URL path to prevent traversal or trailing/double-slash bypasses."""
+    if not path:
+        return "/"
+    normalized = posixpath.normpath(path)
+    normalized = "/" + normalized.lstrip("/")
+    if len(normalized) > 1 and normalized.endswith("/"):
+        normalized = normalized.rstrip("/")
+    return normalized
+
+
+def is_demo_endpoint_allowed(method: str, path: str) -> bool:
+    """Return True only when the method and path match DEMO_ALLOWED_ENDPOINTS."""
+    upper_method = (method or "").upper()
+    if upper_method in DEMO_ALLOWED_METHODS_PREFLIGHT:
+        return True
+
+    rules = DEMO_ALLOWED_ENDPOINTS.get(upper_method)
+    if not rules:
+        return False
+
+    normalized_path = _normalize_request_path(path)
+    if normalized_path in rules["exact"]:
+        return True
+
+    for prefix in rules["prefixes"]:
+        if normalized_path == prefix or normalized_path.startswith(prefix + "/"):
+            return True
+
+    return False
+
+
+def enforce_demo_access(request: Request) -> None:
+    """Deny any non-allowlisted endpoint for demo sessions with HTTP 403."""
+    if not is_demo_endpoint_allowed(request.method, request.url.path):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=DEMO_RESTRICTED_MESSAGE,
+        )
+
+
+def _is_demo_context(
+    payload: Dict[str, Any],
+    user: User,
+    organization: Organization | None = None,
+) -> bool:
+    if payload.get("is_demo") is True:
+        return True
+    if (user.email or "").strip().lower() == DEMO_USER_EMAIL:
+        return True
+    if organization is not None:
+        if (organization.slug or "").strip().lower() == DEMO_ORG_SLUG:
+            return True
+        if (organization.plan or "").strip().lower() == "demo":
+            return True
+    return False
 
 
 @dataclass
@@ -27,6 +128,7 @@ class AuthContext:
     role_name: str
     organization_id: int
     role_id: int
+    is_demo: bool = False
 
 
 def _unauthorized(detail: str = "Could not validate credentials") -> HTTPException:
@@ -46,6 +148,7 @@ def get_token_payload(token: str = Depends(oauth2_scheme)) -> Dict[str, Any]:
 
 
 def get_current_user(
+    request: Request,
     payload: Dict[str, Any] = Depends(get_token_payload),
     db: Session = Depends(get_db),
 ) -> User:
@@ -87,10 +190,14 @@ def get_current_user(
         ):
             raise _unauthorized("Token invalidated due to password change")
 
+    if _is_demo_context(payload, user):
+        enforce_demo_access(request)
+
     return user
 
 
 def get_current_membership(
+    request: Request,
     payload: Dict[str, Any] = Depends(get_token_payload),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -131,13 +238,30 @@ def get_current_membership(
             detail="No active workspace membership found for this organization.",
         )
 
+    role_name = membership.role.name.lower()
+    is_demo = _is_demo_context(payload, current_user, membership.organization)
+
+    if is_demo:
+        if (
+            (membership.organization.slug or "").strip().lower() != DEMO_ORG_SLUG
+            or (membership.organization.plan or "").strip().lower() != "demo"
+            or (current_user.email or "").strip().lower() != DEMO_USER_EMAIL
+            or role_name != "viewer"
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Demo sessions are restricted to the dedicated read-only demo workspace.",
+            )
+        enforce_demo_access(request)
+
     return AuthContext(
         user=current_user,
         organization=membership.organization,
         membership=membership,
-        role_name=membership.role.name.lower(),
+        role_name=role_name,
         organization_id=membership.organization_id,
         role_id=membership.role_id,
+        is_demo=is_demo,
     )
 
 

@@ -52,6 +52,17 @@ def _parse_positive_int_env(name: str, default: int) -> int:
     return value
 
 
+def _parse_clamped_int_env(name: str, default: int, min_val: int, max_val: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"Environment variable {name} must be an integer.") from exc
+    return max(min_val, min(max_val, value))
+
+
 ACCESS_TOKEN_EXPIRE_MINUTES: int = _parse_positive_int_env(
     "ACCESS_TOKEN_EXPIRE_MINUTES", 15
 )
@@ -59,11 +70,26 @@ REFRESH_TOKEN_EXPIRE_DAYS: int = _parse_positive_int_env(
     "REFRESH_TOKEN_EXPIRE_DAYS", 30
 )
 
+# Reserved demo workspace identifiers (read-only sandbox account)
+DEMO_ORG_SLUG: str = "novamart-demo"
+DEMO_USER_EMAIL: str = "demo.novamart@example.com"
+DEMO_USER_USERNAME: str = "demo_novamart"
+DEMO_RESTRICTED_MESSAGE: str = "Create a free account to use this feature."
+DEMO_TOKEN_EXPIRE_MINUTES: int = _parse_clamped_int_env(
+    "DEMO_TOKEN_EXPIRE_MINUTES", 30, 1, 60
+)
+
+
+def is_demo_enabled() -> bool:
+    """Return True only when DEMO_ENABLED is explicitly set to 'true' (fail-closed)."""
+    return os.getenv("DEMO_ENABLED", "false").strip().lower() == "true"
+
 
 def create_access_token(
     data: Dict[str, Any],
     expires_delta: Optional[timedelta] = None,
     issued_at: Optional[datetime] = None,
+    is_demo: bool = False,
 ) -> str:
     """Create a signed short-lived access JWT with standard claims."""
     now = issued_at or datetime.now(timezone.utc)
@@ -85,6 +111,8 @@ def create_access_token(
             "exp": expire,
         }
     )
+    if is_demo:
+        to_encode["is_demo"] = True
 
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 

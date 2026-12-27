@@ -224,4 +224,112 @@ describe('LoginPage Component', () => {
     expect(await screen.findByText(/verification email sent/i)).toBeInTheDocument();
     expect(screen.getByText(/devtok123/)).toBeInTheDocument();
   });
+
+  it('renders Explore Demo button and supporting copy', () => {
+    renderLogin();
+
+    expect(screen.getByRole('button', { name: /explore demo/i })).toBeInTheDocument();
+    expect(
+      screen.getByText(/explore a sample business workspace\. no signup required\./i)
+    ).toBeInTheDocument();
+  });
+
+  it('launches demo via POST /auth/demo and navigates to / on click', async () => {
+    const futureExp = Math.floor(Date.now() / 1000) + 1800;
+    const payload = btoa(JSON.stringify({ exp: futureExp, sub: 'demo.novamart@example.com', is_demo: true, role: 'viewer' }));
+    const fakeDemoToken = `header.${payload}.sig`;
+
+    client.post.mockResolvedValueOnce({
+      data: {
+        access_token: fakeDemoToken,
+        user: {
+          id: 99,
+          username: 'demo_novamart',
+          full_name: 'NovaMart Demo Viewer',
+          email: 'demo.novamart@example.com',
+          role_name: 'viewer',
+          organization_name: 'NovaMart Retail',
+          is_demo: true,
+        },
+      },
+    });
+
+    renderLogin();
+
+    fireEvent.click(screen.getByRole('button', { name: /explore demo/i }));
+
+    await waitFor(() => {
+      expect(client.post).toHaveBeenCalledWith('/auth/demo');
+      expect(localStorage.getItem('token')).toBe(fakeDemoToken);
+      expect(mockNavigate).toHaveBeenCalledWith('/', { replace: true });
+    });
+  });
+
+  it('shows unavailable error banner when POST /auth/demo returns 503', async () => {
+    client.post.mockRejectedValueOnce({
+      response: { status: 503, data: { detail: 'Demo workspace is currently disabled.' } },
+    });
+
+    renderLogin();
+
+    fireEvent.click(screen.getByRole('button', { name: /explore demo/i }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/demo workspace is currently unavailable/i);
+  });
+
+  it('shows rate limit error banner when POST /auth/demo returns 429', async () => {
+    client.post.mockRejectedValueOnce({
+      response: { status: 429, data: { detail: 'Too many requests' } },
+    });
+
+    renderLogin();
+
+    fireEvent.click(screen.getByRole('button', { name: /explore demo/i }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/too many demo requests/i);
+  });
+
+  it('shows contextual banner when redirected due to demo_expired', () => {
+    renderLogin(['/login?reason=demo_expired']);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/30-minute demo session expired/i);
+  });
+
+  it('allows normal login after demo session fails or is exited', async () => {
+    const futureExp = Math.floor(Date.now() / 1000) + 3600;
+    const payload = btoa(JSON.stringify({ exp: futureExp, sub: '1' }));
+    const fakeToken = `header.${payload}.sig`;
+
+    client.post.mockResolvedValueOnce({
+      data: {
+        access_token: fakeToken,
+        refresh_token: 'fake-refresh-token',
+        user: {
+          id: 1,
+          username: 'alex',
+          full_name: 'Alex Rivera',
+          email: 'alex@company.com',
+          role_name: 'owner',
+          organization_name: 'Acme',
+        },
+      },
+    });
+
+    renderLogin(['/login?reason=demo_expired']);
+
+    fireEvent.change(screen.getByLabelText(/work email/i), { target: { value: 'alex@company.com' } });
+    fireEvent.change(screen.getByLabelText(/^password/i), { target: { value: 'StrongPass123' } });
+    fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+
+    await waitFor(() => {
+      expect(client.post).toHaveBeenCalledWith('/auth/login/json', {
+        email: 'alex@company.com',
+        password: 'StrongPass123',
+      });
+      expect(localStorage.getItem('token')).toBe(fakeToken);
+      expect(mockNavigate).toHaveBeenCalledWith('/', { replace: true });
+    });
+  });
 });

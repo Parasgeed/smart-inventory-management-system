@@ -1,8 +1,11 @@
 import { useState, useEffect, useRef } from 'react';
 import client from '../../api/client';
 import { formatDistanceToNow } from 'date-fns';
+import { useAuth } from '../../context/AuthContext';
+import { dispatchDemoRestricted } from '../../utils/auth';
 
 const NotificationBell = () => {
+  const { isDemo } = useAuth();
   const [notifications, setNotifications] = useState([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const dropdownRef = useRef(null);
@@ -42,6 +45,10 @@ const NotificationBell = () => {
   const unreadCount = notifications.filter(n => !n.is_read).length;
 
   const markAsRead = async (id) => {
+    if (isDemo) {
+      dispatchDemoRestricted();
+      return;
+    }
     try {
       await client.put(`/notifications/${id}/read`);
       setNotifications(notifications.map(n => 
@@ -53,6 +60,10 @@ const NotificationBell = () => {
   };
 
   const markAllAsRead = async () => {
+    if (isDemo) {
+      dispatchDemoRestricted();
+      return;
+    }
     try {
       await client.put('/notifications/read-all');
       setNotifications(notifications.map(n => ({ ...n, is_read: true })));

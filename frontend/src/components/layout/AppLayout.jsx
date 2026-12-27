@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Header from './Header';
+import DemoBanner from './DemoBanner';
+import DemoToast from '../common/DemoToast';
 import { useAuth } from '../../context/AuthContext';
 
 /**
@@ -10,7 +12,7 @@ import { useAuth } from '../../context/AuthContext';
  * Uses a fixed flex layout on desktop with a slide-over drawer on mobile/tablet.
  */
 const AppLayout = () => {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, isDemo } = useAuth();
   const location = useLocation();
   const [openForPath, setOpenForPath] = useState(null);
   const mobileMenuOpen = openForPath === location.pathname;
@@ -73,8 +75,9 @@ const AppLayout = () => {
         </div>
       )}
 
-      {/* Main Content Area: Header pinned at top, Main scrolls */}
+      {/* Main Content Area: DemoBanner + Header pinned at top, Main scrolls */}
       <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
+        {isDemo && <DemoBanner />}
         <Header
           mobileMenuOpen={mobileMenuOpen}
           onToggleMobileMenu={() =>
@@ -85,6 +88,8 @@ const AppLayout = () => {
           <Outlet />
         </main>
       </div>
+
+      <DemoToast />
     </div>
   );
 };

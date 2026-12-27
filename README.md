@@ -6,11 +6,12 @@ A multi-tenant, full-stack B2B SaaS Inventory Management System featuring role-b
 
 ## Live Demo
 
+- **Explore Demo (Instant Access):** Click **"Explore Demo"** on the `/login` page — no signup or password required. Launches an isolated, **30-minute read-only session** inside the **NovaMart Retail** INR (`₹`) workspace.
 - **Backend API (Render):** [https://smart-inventory-management-system-d4n7.onrender.com](https://smart-inventory-management-system-d4n7.onrender.com)
 - **Health Check:** [https://smart-inventory-management-system-d4n7.onrender.com/api/v1/health](https://smart-inventory-management-system-d4n7.onrender.com/api/v1/health)
 - **Frontend SPA:** Hosted on Vercel (configure `VITE_API_URL` to point to the backend API URL above)
 
-> *Note: On production deployments, interactive API docs (`/docs`, `/openapi.json`) and test cleanup routes are disabled by default for security.*
+> *Note: Demo access is controlled by `DEMO_ENABLED` (default `false`, fail-closed until seeded and verified). On production deployments, interactive API docs (`/docs`, `/openapi.json`) and test cleanup routes are also disabled by default for security.*
 
 ---
 
@@ -90,6 +91,7 @@ smart-inventory-management-system/
 │   ├── .env.example
 │   ├── alembic.ini
 │   ├── init_db.py            # Role seeding & default org helper (imported by lifespan)
+│   ├── seed_demo.py          # Idempotent NovaMart Retail demo workspace seeder
 │   └── requirements.txt
 ├── frontend/
 │   ├── public/               # Static icons & SPA _redirects
@@ -155,6 +157,25 @@ Demand forecasting code and artifacts live under `ml/`:
 
 ---
 
+## Explore Demo Architecture (NovaMart Retail)
+
+The one-click **Explore Demo** flow provides a safe, recruiter-ready walkthrough with **zero schema migrations**:
+
+- **Isolated Tenant Reuse:** Uses a reserved `Organization(slug="novamart-demo", plan="demo")` and `User(email="demo.novamart@example.com")` initialized with an unguessable random password (`secrets.token_urlsafe(32)`) and the read-only `viewer` role.
+- **Short-Lived Demo Tokens:** Issues a signed JWT containing an `is_demo` claim with **no refresh token** (expires after `DEMO_TOKEN_EXPIRE_MINUTES`, default 30 minutes).
+- **Deny-by-Default Guard:** Enforces a strict endpoint allowlist for demo tokens that blocks all mutations (`POST`/`PUT`/`PATCH`/`DELETE`), sensitive admin/settings reads, real email delivery, and real Razorpay payments, while permitting read-only browsing and forecasting simulation.
+
+### Demo Data Seeding & Maintenance
+
+| Action | Command | Behavior |
+| --- | --- | --- |
+| First-time / idempotent seed | `cd backend && python seed_demo.py` | Seeds **NovaMart Retail** (`novamart-demo`) if not already present; safe no-op on re-runs |
+| Refresh relative dates | `cd backend && python seed_demo.py --refresh` | Atomically wipes & re-seeds **only** `novamart-demo` rows in FK-safe order; never touches other organizations |
+
+**Seeded Dataset Scale:** 8 categories · 10 suppliers · 30 customers · 60 products · 165 purchase orders · 593 sales orders · 420 invoices · 345 payments · 15 sales returns · 10 purchase returns · 3,636 reconciled inventory logs · 120+ days of continuous daily sales history for CatBoost V3 forecasting.
+
+---
+
 ## Local Installation & Setup
 
 ### Prerequisites
@@ -208,6 +229,8 @@ See [backend/.env.example](backend/.env.example) and [frontend/.env.example](fro
 | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `EMAIL_FROM` | Gmail API OAuth2 credentials for transactional emails |
 | `TRUST_PROXY_HEADERS` | `true` on Render behind a reverse proxy; `false` otherwise |
 | `AUTO_INIT_DB` | Set `false` in production once Alembic migrations are applied |
+| `DEMO_ENABLED` | Enable the one-click Explore Demo endpoint (default `false`, fail-closed until seeded & verified) |
+| `DEMO_TOKEN_EXPIRE_MINUTES` | Lifetime of read-only demo JWT access tokens (default `30`, clamped `1..60`) |
 | `ALLOW_DEV_AUTH_LINKS` | Keep `false` in production; `true` locally to preview links in UI |
 | `ENABLE_TEST_ROUTES`, `ENABLE_API_DOCS` | Keep `false` in production |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Optional Razorpay payment integration |
@@ -243,6 +266,10 @@ npx playwright test
 
 - **Database (Neon PostgreSQL):** Create a database branch/backup, then run `cd backend && alembic upgrade head` against your Neon URL before switching the app to `AUTO_INIT_DB=false`.
 - **Backend (Render):** Root Directory is **`backend/`** with the **native Python runtime** and start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Render clones the full repository at `/opt/render/project/src/`, so `backend/app/services/forecast_service.py` still resolves `../ml/src` cleanly. Because Root Directory is `backend/`, commits that modify **only `ml/`** will not auto-trigger a Render redeploy — configure **Build Filters** to include `ml/**` or trigger a **manual redeploy** after ML-only updates. Configure all production environment variables listed above.
+- **Enabling Explore Demo on Render:**
+  1. After taking a Neon database backup/branch, run `cd backend && python seed_demo.py` against the production `DATABASE_URL`.
+  2. Verify seeded row counts and run a quick smoke test against the `novamart-demo` workspace.
+  3. Set `DEMO_ENABLED=true` (and optionally `DEMO_TOKEN_EXPIRE_MINUTES=30`) in Render environment variables and redeploy.
 - **Frontend (Vercel):** Set Root Directory to `frontend/`, set `VITE_API_URL=https://<your-render-backend>/api/v1`, and deploy. SPA rewrites for all auth and app routes are preconfigured in `vercel.json` and `frontend/vercel.json`.
 
 ---
@@ -253,6 +280,10 @@ npx playwright test
 - Short-lived access tokens and refresh tokens are currently stored in `localStorage` to simplify decoupled cross-origin deployments (Render + Vercel); migrating refresh tokens to `HttpOnly; Secure; SameSite` cookies with CSRF protection is recommended for same-site deployments.
 - CatBoost V3 demand forecasting performs comparably to `SMA-28` on the synthetic retail benchmark; richer domain-specific historical sales data is needed for significant ML gains.
 - Gmail OAuth consent screens left in Google *Testing* mode expire refresh tokens after 7 days; publish the OAuth app to *In Production* for long-lived production tokens.
+- `DEMO_ENABLED` defaults to `false` (fail-closed) until the demo workspace is explicitly seeded and verified.
+- Demo sessions expire after 30 minutes (`DEMO_TOKEN_EXPIRE_MINUTES`) without a refresh token; visitors simply click **Explore Demo** again to start a new session.
+- Notification mark-as-read is intentionally disabled in demo mode so sample unread alerts remain visible for every visitor.
+- Run `python seed_demo.py --refresh` periodically when relative demo transaction dates age out.
 - Some older Pydantic schemas still emit V2 class-based `Config` deprecation warnings (non-blocking).
 
 ---

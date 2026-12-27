@@ -1,8 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import client from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { DEMO_RESTRICTED_MESSAGE, dispatchDemoRestricted } from '../utils/auth';
 
 function ProductsPage() {
+  const { isDemo } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [products, setProducts] = useState([]);
@@ -427,8 +430,19 @@ function ProductsPage() {
           <p className="text-caption text-shade-50">Manage items, reorder limits, pricing margins, and manual stock audits.</p>
         </div>
         <button 
-          onClick={() => { setForm(initialFormState); setFormError(''); setAddModalOpen(true); }}
-          className="px-xl py-2.5 text-body-md font-semibold text-on-primary bg-primary rounded-full hover:bg-shade-70 transition-colors duration-200 cursor-pointer"
+          type="button"
+          onClick={() => {
+            if (isDemo) {
+              dispatchDemoRestricted();
+              return;
+            }
+            setForm(initialFormState);
+            setFormError('');
+            setAddModalOpen(true);
+          }}
+          aria-disabled={isDemo}
+          title={isDemo ? DEMO_RESTRICTED_MESSAGE : undefined}
+          className={`px-xl py-2.5 text-body-md font-semibold text-on-primary bg-primary rounded-full transition-colors duration-200 cursor-pointer ${isDemo ? 'opacity-60 hover:bg-primary' : 'hover:bg-shade-70'}`}
         >
           Add Product
         </button>

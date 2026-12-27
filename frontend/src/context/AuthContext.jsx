@@ -5,6 +5,7 @@ import {
   clearStoredAuth,
   getStoredAuth,
   isAdminRole,
+  isDemoSession,
   isTokenExpired,
   setStoredAuth,
 } from '../utils/auth';
@@ -90,7 +91,7 @@ export function AuthProvider({ children }) {
       }
 
       // Access token expired/missing but refresh token exists -> attempt silent refresh
-      if (stored.refreshToken) {
+      if (stored.refreshToken && !isDemoSession(stored.user, stored.token)) {
         try {
           await performTokenRefresh();
           const refreshed = getStoredAuth();
@@ -155,6 +156,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const login = useCallback(async (email, password) => {
+    clearStoredAuth();
     const response = await client.post('/auth/login/json', {
       email: email.trim(),
       password,
@@ -183,8 +185,39 @@ export function AuthProvider({ children }) {
     return user;
   }, []);
 
+  const startDemo = useCallback(async () => {
+    clearStoredAuth();
+    setAuthState({ user: null, token: null, refreshToken: null });
+
+    const response = await client.post('/auth/demo');
+    const data = response.data || {};
+    const { access_token, user } = data;
+    const demoUser = user ? { ...user, is_demo: true } : { is_demo: true };
+
+    setStoredAuth({
+      token: access_token,
+      refreshToken: null,
+      user: demoUser,
+    });
+    setAuthState({
+      token: access_token,
+      refreshToken: null,
+      user: demoUser,
+    });
+
+    return demoUser;
+  }, []);
+
+  const exitDemo = useCallback(() => {
+    clearAuth();
+  }, [clearAuth]);
+
   const logout = useCallback(async () => {
-    const { refreshToken } = getStoredAuth();
+    const { refreshToken, user, token } = getStoredAuth();
+    if (isDemoSession(user, token)) {
+      clearAuth();
+      return;
+    }
     try {
       await client.post('/auth/logout', refreshToken ? { refresh_token: refreshToken } : {});
     } catch {
@@ -205,6 +238,7 @@ export function AuthProvider({ children }) {
   const isAuthenticated = Boolean(authState.token && !isTokenExpired(authState.token));
   const isAdmin = isAdminRole(authState.user?.role_name);
   const isOwner = authState.user?.role_name?.trim().toLowerCase() === 'owner';
+  const isDemo = isDemoSession(authState.user, authState.token);
 
   const value = useMemo(
     () => ({
@@ -214,8 +248,11 @@ export function AuthProvider({ children }) {
       isAuthenticated,
       isAdmin,
       isOwner,
+      isDemo,
       isLoading,
       login,
+      startDemo,
+      exitDemo,
       logout,
       logoutAll,
       updateTokens,
@@ -227,8 +264,11 @@ export function AuthProvider({ children }) {
       isAuthenticated,
       isAdmin,
       isOwner,
+      isDemo,
       isLoading,
       login,
+      startDemo,
+      exitDemo,
       logout,
       logoutAll,
       updateTokens,

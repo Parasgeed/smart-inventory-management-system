@@ -14,7 +14,7 @@ import {
 } from '../utils/auth';
 
 function LoginPage() {
-  const { login } = useAuth();
+  const { login, startDemo } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -26,6 +26,7 @@ function LoginPage() {
   const [needsVerification, setNeedsVerification] = useState(false);
   const [resendState, setResendState] = useState({ loading: false, message: '', devUrl: '', error: '' });
   const [loading, setLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
 
   const reason = searchParams.get('reason');
   const verified = searchParams.get('verified') === 'true';
@@ -33,6 +34,12 @@ function LoginPage() {
   const inviteAccepted = searchParams.get('invited') === 'true';
 
   const getContextBanner = () => {
+    if (reason === 'demo_expired') {
+      return {
+        variant: 'warning',
+        text: 'Your 30-minute demo session expired. Launch it again or create your own workspace.',
+      };
+    }
     if (reason === 'expired') {
       return {
         variant: 'warning',
@@ -136,6 +143,29 @@ function LoginPage() {
         devUrl: '',
         error: extractErrorMessage(err, 'Could not resend verification email. Please try again.'),
       });
+    }
+  };
+
+  const handleExploreDemo = async () => {
+    setFormError('');
+    setNeedsVerification(false);
+    setResendState({ loading: false, message: '', devUrl: '', error: '' });
+    setDemoLoading(true);
+
+    try {
+      await startDemo();
+      navigate('/', { replace: true });
+    } catch (err) {
+      const status = err?.response?.status;
+      if (status === 503) {
+        setFormError('The demo workspace is currently unavailable. Please try again shortly or create a free account.');
+      } else if (status === 429) {
+        setFormError('Too many demo requests right now. Please wait a minute and try again.');
+      } else {
+        setFormError(extractErrorMessage(err, 'Unable to launch the demo workspace right now. Please try again.'));
+      }
+    } finally {
+      setDemoLoading(false);
     }
   };
 
@@ -261,7 +291,7 @@ function LoginPage() {
           <button
             id="submit-auth-btn"
             type="submit"
-            disabled={loading}
+            disabled={loading || demoLoading}
             className="w-full min-h-[46px] flex items-center justify-center gap-2 px-xl py-3 text-body-md font-semibold text-on-primary bg-primary rounded-full hover:bg-shade-70 active:bg-shade-70 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ink transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             {loading ? (
@@ -277,6 +307,42 @@ function LoginPage() {
             )}
           </button>
         </form>
+
+        <div className="relative py-1">
+          <div className="absolute inset-0 flex items-center" aria-hidden="true">
+            <div className="w-full border-t border-hairline-light" />
+          </div>
+          <div className="relative flex justify-center">
+            <span className="bg-canvas-light px-3 text-eyebrow-cap uppercase tracking-wider text-shade-50">
+              Or
+            </span>
+          </div>
+        </div>
+
+        <div className="space-y-2 text-center">
+          <button
+            id="explore-demo-btn"
+            type="button"
+            onClick={handleExploreDemo}
+            disabled={loading || demoLoading}
+            className="w-full min-h-[46px] flex items-center justify-center gap-2 px-xl py-3 text-body-md font-semibold text-ink bg-canvas-cream border border-ink rounded-full hover:bg-aloe-10/40 active:bg-aloe-10/60 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ink transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+          >
+            {demoLoading ? (
+              <>
+                <svg className="animate-spin h-4 w-4 text-ink" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                </svg>
+                <span>Launching demo...</span>
+              </>
+            ) : (
+              'Explore Demo'
+            )}
+          </button>
+          <p className="text-micro text-shade-60">
+            Explore a sample business workspace. No signup required.
+          </p>
+        </div>
       </div>
     </AuthShell>
   );

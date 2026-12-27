@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import client from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { DEMO_RESTRICTED_MESSAGE, dispatchDemoRestricted } from '../utils/auth';
 
 const STATUS_COLORS = {
   DRAFT: 'bg-shade-30 text-ink',
@@ -17,6 +19,7 @@ function StatusBadge({ status }) {
 }
 
 function InvoiceDetailPage() {
+  const { isDemo } = useAuth();
   const { id } = useParams();
   const navigate = useNavigate();
   const [invoice, setInvoice] = useState(null);
@@ -189,33 +192,77 @@ function InvoiceDetailPage() {
             <StatusBadge status={invoice.status} />
           </h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {invoice.status === 'DRAFT' && (
-            <button onClick={handleSendInvoice} className="px-5 py-2 border border-hairline-light rounded-full text-ink hover:bg-canvas-cream/50 cursor-pointer font-semibold text-sm">Send Invoice</button>
+            <button
+              type="button"
+              onClick={() => {
+                if (isDemo) {
+                  dispatchDemoRestricted();
+                  return;
+                }
+                handleSendInvoice();
+              }}
+              aria-disabled={isDemo}
+              title={isDemo ? DEMO_RESTRICTED_MESSAGE : undefined}
+              className={`px-5 py-2 border border-hairline-light rounded-full text-ink cursor-pointer font-semibold text-sm ${isDemo ? 'opacity-60' : 'hover:bg-canvas-cream/50'}`}
+            >
+              Send Invoice
+            </button>
           )}
           {['DRAFT', 'SENT', 'PARTIALLY_PAID'].includes(invoice.status) && (
             <>
               <button 
-                onClick={handleRazorpayPayment}
-                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full font-semibold cursor-pointer text-sm transition-colors"
+                type="button"
+                onClick={() => {
+                  if (isDemo) {
+                    dispatchDemoRestricted();
+                    return;
+                  }
+                  handleRazorpayPayment();
+                }}
+                aria-disabled={isDemo}
+                title={isDemo ? DEMO_RESTRICTED_MESSAGE : undefined}
+                className={`px-5 py-2 bg-blue-600 text-white rounded-full font-semibold cursor-pointer text-sm transition-colors ${isDemo ? 'opacity-60' : 'hover:bg-blue-700'}`}
               >
                 Pay Online
               </button>
               <button 
+                type="button"
                 onClick={() => {
+                  if (isDemo) {
+                    dispatchDemoRestricted();
+                    return;
+                  }
                   setPaymentForm(prev => ({ ...prev, amount: invoice.balance_due }));
                   setPaymentDrawerOpen(true);
                 }} 
-                className="px-5 py-2 bg-primary hover:bg-shade-70 text-on-primary rounded-full font-semibold cursor-pointer text-sm"
+                aria-disabled={isDemo}
+                title={isDemo ? DEMO_RESTRICTED_MESSAGE : undefined}
+                className={`px-5 py-2 bg-primary text-on-primary rounded-full font-semibold cursor-pointer text-sm ${isDemo ? 'opacity-60' : 'hover:bg-shade-70'}`}
               >
                 Record Payment
               </button>
             </>
           )}
           {['DRAFT', 'SENT', 'PARTIALLY_PAID'].includes(invoice.status) && (
-            <button onClick={handleVoidInvoiceClick} className="px-5 py-2 border border-red-200 text-red-600 hover:bg-red-50 rounded-full font-semibold cursor-pointer text-sm">Void Invoice</button>
+            <button
+              type="button"
+              onClick={() => {
+                if (isDemo) {
+                  dispatchDemoRestricted();
+                  return;
+                }
+                handleVoidInvoiceClick();
+              }}
+              aria-disabled={isDemo}
+              title={isDemo ? DEMO_RESTRICTED_MESSAGE : undefined}
+              className={`px-5 py-2 border border-red-200 text-red-600 rounded-full font-semibold cursor-pointer text-sm ${isDemo ? 'opacity-60' : 'hover:bg-red-50'}`}
+            >
+              Void Invoice
+            </button>
           )}
-          <button className="px-5 py-2 border border-hairline-light rounded-full text-ink hover:bg-canvas-cream/50 cursor-pointer font-semibold text-sm" onClick={() => window.print()}>
+          <button type="button" className="px-5 py-2 border border-hairline-light rounded-full text-ink hover:bg-canvas-cream/50 cursor-pointer font-semibold text-sm" onClick={() => window.print()}>
             Print / PDF
           </button>
         </div>

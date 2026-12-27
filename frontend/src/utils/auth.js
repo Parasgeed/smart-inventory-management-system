@@ -4,6 +4,9 @@ export const TOKEN_KEY = 'token';
 export const REFRESH_TOKEN_KEY = 'refresh_token';
 export const USER_KEY = 'user';
 
+export const DEMO_ORGANIZATION_SLUG = 'novamart-demo';
+export const DEMO_RESTRICTED_MESSAGE = 'Create a free account to use this feature.';
+
 export const PUBLIC_AUTH_ROUTES = [
   '/login',
   '/signup',
@@ -89,6 +92,19 @@ export function isAdminRole(roleName) {
   if (!roleName || typeof roleName !== 'string') return false;
   const normalized = roleName.trim().toLowerCase();
   return normalized === 'owner' || normalized === 'admin';
+}
+
+export function isDemoSession(user, token) {
+  if (user?.is_demo === true) return true;
+  if (user?.organization_slug === DEMO_ORGANIZATION_SLUG) return true;
+  const payload = decodeJwtPayload(token);
+  return payload?.is_demo === true;
+}
+
+export function dispatchDemoRestricted(message = DEMO_RESTRICTED_MESSAGE) {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('demo:restricted', { detail: message }));
+  }
 }
 
 export function getUtf8ByteLength(str) {

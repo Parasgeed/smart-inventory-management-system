@@ -16,10 +16,15 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.auth.auth import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
+    DEMO_ORG_SLUG,
+    DEMO_RESTRICTED_MESSAGE,
+    DEMO_TOKEN_EXPIRE_MINUTES,
+    DEMO_USER_EMAIL,
     REFRESH_TOKEN_EXPIRE_DAYS,
     create_access_token,
     generate_opaque_token,
     hash_opaque_token,
+    is_demo_enabled,
     slugify_org_name,
 )
 from app.auth.dependencies import AuthContext, get_current_membership
@@ -46,6 +51,7 @@ from app.schemas.auth_schema import (
     AdminUserUpdate,
     AuditLogResponse,
     ChangePasswordRequest,
+    DemoTokenResponse,
     ForgotPasswordRequest,
     InvitationAccept,
     InvitationCreate,
@@ -136,10 +142,15 @@ def _generate_unique_org_slug(db: Session, org_name: str) -> str:
     return f"{base_slug}-{secrets.token_hex(4)}"
 
 
+def _is_demo_email(email: Optional[str]) -> bool:
+    return (email or "").strip().lower() == DEMO_USER_EMAIL
+
+
 def _build_user_summary(
     user: User,
     organization: Organization,
     role: Role,
+    is_demo: bool = False,
 ) -> UserSummary:
     return UserSummary(
         id=user.id,
@@ -153,6 +164,7 @@ def _build_user_summary(
         organization_slug=organization.slug,
         is_active=bool(user.is_active),
         email_verified=user.email_verified_at is not None,
+        is_demo=is_demo,
         last_login_at=user.last_login_at,
     )
 
@@ -368,6 +380,21 @@ def _perform_login(
 ) -> TokenResponse:
     normalized_email = (email or "").strip().lower()
     now = datetime.now(timezone.utc)
+
+    if _is_demo_email(normalized_email):
+        verify_password_dummy(password)
+        log_auth_event(
+            db,
+            event_type="auth.login.failure",
+            request=request,
+            metadata={"reason": "demo_password_login_blocked"},
+            commit=True,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
     user = (
         db.query(User)
@@ -721,6 +748,106 @@ def register_user(
 
 
 # ---------------------------------------------------------------------------
+# Read-Only Demo Workspace Session
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/demo",
+    response_model=DemoTokenResponse,
+    dependencies=[Depends(rate_limit("auth_demo", max_requests=10, window_seconds=60))],
+)
+def login_demo_workspace(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Issue a short-lived, read-only access JWT for the dedicated demo workspace."""
+    if not is_demo_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Demo workspace is currently disabled.",
+        )
+
+    demo_org = (
+        db.query(Organization)
+        .filter(
+            func.lower(Organization.slug) == DEMO_ORG_SLUG,
+            func.lower(Organization.plan) == "demo",
+            Organization.status == "active",
+        )
+        .first()
+    )
+    demo_user = (
+        db.query(User)
+        .filter(
+            func.lower(User.email) == DEMO_USER_EMAIL,
+            User.is_active.is_(True),
+            User.deleted_at.is_(None),
+        )
+        .first()
+    )
+    membership = None
+    if demo_org is not None and demo_user is not None:
+        membership = (
+            db.query(Membership)
+            .options(joinedload(Membership.role))
+            .join(Role, Membership.role_id == Role.id)
+            .filter(
+                Membership.user_id == demo_user.id,
+                Membership.organization_id == demo_org.id,
+                Membership.status == "active",
+                func.lower(Role.name) == "viewer",
+            )
+            .first()
+        )
+
+    if demo_org is None or demo_user is None or membership is None or membership.role is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Demo workspace is not yet seeded.",
+        )
+
+    now = datetime.now(timezone.utc)
+    access_token = create_access_token(
+        data={
+            "sub": demo_user.email,
+            "user_id": demo_user.id,
+            "org_id": demo_org.id,
+            "role_id": membership.role_id,
+            "role": "viewer",
+            "token_version": demo_user.token_version or 0,
+        },
+        expires_delta=timedelta(minutes=DEMO_TOKEN_EXPIRE_MINUTES),
+        issued_at=now,
+        is_demo=True,
+    )
+
+    log_auth_event(
+        db,
+        event_type="auth.demo.login",
+        organization_id=demo_org.id,
+        actor_user_id=demo_user.id,
+        target_type="user",
+        target_id=demo_user.id,
+        request=request,
+        commit=True,
+    )
+
+    return DemoTokenResponse(
+        access_token=access_token,
+        token_type="bearer",
+        expires_in=DEMO_TOKEN_EXPIRE_MINUTES * 60,
+        is_demo=True,
+        user=_build_user_summary(
+            demo_user,
+            demo_org,
+            membership.role,
+            is_demo=True,
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
 # Login, Refresh & Logout
 # ---------------------------------------------------------------------------
 
@@ -856,6 +983,14 @@ def refresh_tokens(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    if _is_demo_email(user.email):
+        token_row.revoked_at = now
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=DEMO_RESTRICTED_MESSAGE,
+        )
+
     membership = _resolve_active_membership_for_user(
         db, user, preferred_org_id=token_row.organization_id
     )
@@ -918,6 +1053,11 @@ def logout_all_devices(
     db: Session = Depends(get_db),
 ):
     """Invalidate all access and refresh tokens for the authenticated user."""
+    if ctx.is_demo or _is_demo_email(ctx.user.email):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=DEMO_RESTRICTED_MESSAGE,
+        )
     now = datetime.now(timezone.utc)
     ctx.user.token_version = (ctx.user.token_version or 0) + 1
     revoked_count = _revoke_all_user_tokens(db, ctx.user.id, now)
@@ -1019,6 +1159,8 @@ def resend_verification(
         "If an unverified account exists for that email, a verification link has been sent. "
         "Please check your inbox and spam folder."
     )
+    if _is_demo_email(payload.email):
+        return MessageResponse(message=generic_msg)
     user = (
         db.query(User)
         .filter(func.lower(User.email) == payload.email)
@@ -1081,6 +1223,8 @@ def forgot_password(
         "If an account exists with this email, a password reset link will be sent. "
         "Please check your inbox and spam folder."
     )
+    if _is_demo_email(payload.email):
+        return MessageResponse(message=generic_msg)
     user = (
         db.query(User)
         .filter(func.lower(User.email) == payload.email)
@@ -1150,6 +1294,12 @@ def reset_password(
             detail="Invalid or expired password reset token.",
         )
 
+    if _is_demo_email(user.email):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=DEMO_RESTRICTED_MESSAGE,
+        )
+
     ott.used_at = now
     user.password_hash = hash_password(payload.new_password)
     user.password_changed_at = now
@@ -1185,6 +1335,11 @@ def change_password(
     db: Session = Depends(get_db),
 ):
     """Change the authenticated user's password and rotate all sessions."""
+    if ctx.is_demo or _is_demo_email(ctx.user.email):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=DEMO_RESTRICTED_MESSAGE,
+        )
     if not verify_password(payload.current_password, ctx.user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1462,6 +1617,11 @@ def accept_invitation(
         )
 
     normalized_email = invite.email.strip().lower()
+    if _is_demo_email(normalized_email):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=DEMO_RESTRICTED_MESSAGE,
+        )
     existing_user = (
         db.query(User)
         .filter(func.lower(User.email) == normalized_email)
@@ -1596,7 +1756,12 @@ def accept_invitation(
 @router.get("/me", response_model=UserSummary)
 def get_me(ctx: AuthContext = Depends(get_current_membership)):
     """Return the authenticated user's profile and active workspace context."""
-    return _build_user_summary(ctx.user, ctx.organization, ctx.membership.role)
+    return _build_user_summary(
+        ctx.user,
+        ctx.organization,
+        ctx.membership.role,
+        is_demo=ctx.is_demo,
+    )
 
 
 @router.get("/admin-only")

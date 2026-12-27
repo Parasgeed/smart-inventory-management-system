@@ -2,8 +2,11 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 import client from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { DEMO_RESTRICTED_MESSAGE, dispatchDemoRestricted } from '../utils/auth';
 
 function PurchasesPage() {
+  const { isDemo } = useAuth();
   const [purchases, setPurchases] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [products, setProducts] = useState([]);
@@ -277,8 +280,17 @@ function PurchasesPage() {
           <p className="text-caption text-shade-50">Create, monitor status, and manage inventory arrivals from suppliers.</p>
         </div>
         <button 
-          onClick={() => setCreateModalOpen(true)}
-          className="px-xl py-2.5 text-body-md font-semibold text-on-primary bg-primary rounded-full hover:bg-shade-70 transition-colors duration-200 cursor-pointer"
+          type="button"
+          onClick={() => {
+            if (isDemo) {
+              dispatchDemoRestricted();
+              return;
+            }
+            setCreateModalOpen(true);
+          }}
+          aria-disabled={isDemo}
+          title={isDemo ? DEMO_RESTRICTED_MESSAGE : undefined}
+          className={`px-xl py-2.5 text-body-md font-semibold text-on-primary bg-primary rounded-full transition-colors duration-200 cursor-pointer ${isDemo ? 'opacity-60 hover:bg-primary' : 'hover:bg-shade-70'}`}
         >
           New Purchase
         </button>

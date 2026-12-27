@@ -2,7 +2,10 @@
 import axios from 'axios';
 import {
   clearStoredAuth,
+  DEMO_RESTRICTED_MESSAGE,
+  dispatchDemoRestricted,
   getStoredAuth,
+  isDemoSession,
   isPublicAuthRoute,
   isTokenExpired,
   setStoredAuth,
@@ -13,6 +16,7 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || '/api/v1';
 const PUBLIC_AUTH_PATHS = new Set([
   '/auth/login',
   '/auth/login/json',
+  '/auth/demo',
   '/auth/signup',
   '/auth/refresh',
   '/auth/forgot-password',
@@ -174,6 +178,18 @@ function redirectToLoginExpired() {
   window.location.replace(`/login?reason=expired&next=${nextParam}`);
 }
 
+function redirectToLoginDemoExpired() {
+  clearStoredAuth();
+  dispatchAuthEvent('auth:cleared', { reason: 'demo_expired' });
+
+  if (typeof window === 'undefined') return;
+  if (isPublicAuthRoute(window.location.pathname)) return;
+  if (isRedirectingToLogin) return;
+
+  isRedirectingToLogin = true;
+  window.location.replace('/login?reason=demo_expired');
+}
+
 // Request Interceptor: Inject JWT token only on non-public requests
 client.interceptors.request.use(
   (config) => {
@@ -191,12 +207,22 @@ client.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Response Interceptor: Single-flight refresh on 401
+// Response Interceptor: Single-flight refresh on 401 and demo guardrails
 client.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
     const status = error.response?.status;
+    const detail = error.response?.data?.detail;
+
+    if (
+      status === 403 &&
+      typeof detail === 'string' &&
+      detail.includes('Create a free account')
+    ) {
+      dispatchDemoRestricted(DEMO_RESTRICTED_MESSAGE);
+      return Promise.reject(error);
+    }
 
     if (
       status !== 401 ||
@@ -206,12 +232,18 @@ client.interceptors.response.use(
       return Promise.reject(error);
     }
 
+    const stored = getStoredAuth();
+    if (isDemoSession(stored.user, stored.token)) {
+      redirectToLoginDemoExpired();
+      return Promise.reject(error);
+    }
+
     if (originalRequest._retry) {
       redirectToLoginExpired();
       return Promise.reject(error);
     }
 
-    const { refreshToken } = getStoredAuth();
+    const { refreshToken } = stored;
     if (!refreshToken) {
       redirectToLoginExpired();
       return Promise.reject(error);
